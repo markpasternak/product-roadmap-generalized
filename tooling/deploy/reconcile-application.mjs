@@ -6,7 +6,7 @@ import { resolve, join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createSign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { readCurrentRelease, writePrivateJSON } from './coordinate.mjs';
+import { readCurrentRelease, status, writePrivateJSON } from './coordinate.mjs';
 import { findApplicationArtifact, downloadApplicationArtifact } from './application-artifact.mjs';
 import { verifyApplicationPackage, sha256 } from '../../site/scripts/application-package.mjs';
 import { responseJSON } from './staged.mjs';
@@ -98,6 +98,47 @@ export async function installationToken(env, fetcher = fetch) {
   return result.token;
 }
 
+// A root-only checkpoint can suppress work, never authorize promotion.
+// Bind it to the complete approval, deployment target and publication epoch.
+// A rollback can have exactly the old version and release but a new token.
+export async function syncApplication(args, { observe = status, now = Date.now } = {}) {
+  const { config, pointer, profile, groupId } = args;
+  const canvas = await observe(config);
+  const version = canvas.currentVersion;
+  if (canvas.publicationState !== 'published') return { outcome: 'unpublished' };
+  if (!version || !version.id || version.id !== canvas.currentVersionId || !version.releaseId ||
+      !canvas.publicationToken) fail('INVALID_ACTIVE_VERSION');
+  const checkpoint = pointer + '.sync';
+  const fingerprint = async () => {
+    let approval;
+    try { approval = await readFile(pointer, 'utf8'); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    return sha256(JSON.stringify([config.repo, config.api, profile, groupId, approval,
+      canvas.publicationToken, version.id, version.releaseId, version.number]));
+  };
+  const id = await fingerprint();
+  const started = now();
+  try {
+    const saved = JSON.parse(await readFile(checkpoint, 'utf8'));
+    if (id && saved?.id === id && Number.isSafeInteger(saved.verifiedAt) &&
+        started >= saved.verifiedAt && started - saved.verifiedAt < 30 * 60_000)
+      return { outcome: 'unchanged' };
+  } catch (error) {
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+  }
+  // Reuse only the first status. The pre-promotion read must be entirely fresh.
+  let observed = canvas;
+  const read = args.readLive ?? (snapshot => readCurrentRelease(config, snapshot));
+  const result = await reconcileApplication({ ...args, readLive: () => {
+    const first = observed; observed = undefined;
+    return read(first);
+  } });
+  // Never bind an approval to an old epoch across a promotion or pointer race.
+  if (result.outcome === 'already_approved' && id && id === await fingerprint())
+    await writePrivateJSON(checkpoint, { id, verifiedAt: started });
+  return result;
+}
+
 async function main() {
   if (process.getuid?.() !== 0) fail('ROOT_OPERATOR_REQUIRED');
   const env = process.env;
@@ -105,9 +146,9 @@ async function main() {
   const profile = { siteUrl: env.SITE_URL, base: env.SITE_BASE, audience: env.SITE_AUDIENCE, editApi: env.PUBLIC_EDIT_API, canvasBackend: env.PUBLIC_CANVAS_BACKEND };
   const config = { repo: env.REPO, api: env.CANVAS_API_URL, token: env.CANVAS_DROP_TOKEN };
   const group = execFileSync('getent', ['group', applicationGroup(env)], { encoding: 'utf8' }).trim().split(':');
-  const result = await reconcileApplication({ config, profile, pointer: env.ROADMAP_APPLICATION_POINTER,
+  const result = await syncApplication({ config, profile, pointer: env.ROADMAP_APPLICATION_POINTER,
     groupId: Number(group[2]), token: () => installationToken(env) });
-  if (result.outcome === 'promoted') console.log(JSON.stringify(result));
+  console.log(JSON.stringify(result));
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
   main().catch(error => { console.error(/^[A-Z_0-9]+$/.test(error.message) ? error.message : 'APPLICATION_RECONCILIATION_FAILED'); process.exitCode = 1; });

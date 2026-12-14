@@ -181,3 +181,33 @@ it('boots a stable page using only application identity and verifies the current
   await watcher.check();
   expect(request).toHaveBeenCalledTimes(3);
 });
+
+it('backs off a visible unattended page and wakes once on interaction', async () => {
+  const request = vi.fn<typeof fetch>().mockImplementation(async () => response(initial));
+  const watcher = start(request);
+  await vi.advanceTimersByTimeAsync(3600000);
+  // 0..180s every 20s, then 300..660s every 120s, then every five minutes.
+  expect(request).toHaveBeenCalledTimes(23);
+  document.dispatchEvent(new Event('keydown'));
+  document.dispatchEvent(new Event('input'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(request).toHaveBeenCalledTimes(24);
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(request).toHaveBeenCalledTimes(25);
+  watcher.stop();
+  await vi.advanceTimersByTimeAsync(3600000);
+  document.dispatchEvent(new Event('pointerdown'));
+  expect(request).toHaveBeenCalledTimes(25);
+});
+
+it('does not burst on the initial snapshot of an application-only page', async () => {
+  const { applicationCommit, applicationPackage, profile, contentSchema } = initial;
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(response(initial)).mockResolvedValueOnce(new Response(bytes));
+  const watcher = watchPublishedContent({
+    initial: { applicationCommit, applicationPackage, profile, contentSchema },
+    audience: 'internal', base: '/', blocked: () => false, apply: vi.fn(), status: vi.fn(), fetch: request, digest,
+  });
+  stops.push(watcher.stop);
+  await vi.advanceTimersByTimeAsync(19999);
+  expect(request).toHaveBeenCalledTimes(2);
+});

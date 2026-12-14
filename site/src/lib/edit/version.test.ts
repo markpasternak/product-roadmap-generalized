@@ -183,3 +183,13 @@ describe('watchForNewVersion', () => {
     });
   });
 });
+
+it('shares overlapping requests only until the live marker settles', async () => {
+  const request = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ commit: 'one' })));
+  vi.stubGlobal('fetch', request);
+  await expect(Promise.all([fetchDeployedCommit(), fetchDeployedCommit()])).resolves.toEqual(['one', 'one']);
+  expect(request).toHaveBeenCalledOnce();
+  request.mockResolvedValueOnce(new Response(JSON.stringify({ commit: 'two' })));
+  await expect(fetchDeployedCommit()).resolves.toBe('two');
+  expect(request).toHaveBeenCalledTimes(2);
+});

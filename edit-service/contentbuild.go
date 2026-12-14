@@ -17,7 +17,7 @@ func (g *GitHub) prepareContent(ctx context.Context, latest func(context.Context
 	if ownsTrace {
 		defer func() { trace.finish(ctx, result) }()
 	}
-	stage := "approved application package"
+	stage := "latest-main lookup"
 	trace.nextPhase(ctx, stage)
 	setStage := func(name string) { stage = name; trace.nextPhase(ctx, name) }
 	defer func() {
@@ -27,16 +27,29 @@ func (g *GitHub) prepareContent(ctx context.Context, latest func(context.Context
 		}
 	}()
 	c := g.cfg.LocalBuild
-	app, err := loadApprovedApplication(c, g.cfg.Repo)
-	if err != nil {
-		return err
-	}
-	setStage("latest-main lookup")
 	head, err := latest(ctx)
 	if err != nil {
 		return err
 	}
 	trace.commit = head
+	if c.Mode == "content" && !c.PublicationPaused && g.verifiedContent.fresh(head, time.Now()) {
+		setStage("canvas_status")
+		same, err := g.verifiedContent.unchanged(ctx, c, g.cfg.CanvasDropToken)
+		if err != nil {
+			return err
+		}
+		if same {
+			trace.outcome = "unchanged"
+			return nil
+		}
+	}
+	// Discard the hint before attempting any work. A failure cannot extend it.
+	g.verifiedContent = contentProof{}
+	setStage("approved application package")
+	app, err := loadApprovedApplication(c, g.cfg.Repo)
+	if err != nil {
+		return err
+	}
 	setStage("approved content baseline")
 	if err := g.checkLocalBuildTree(ctx, app.Source, head); err != nil {
 		return err
@@ -97,6 +110,7 @@ func (g *GitHub) prepareContent(ctx context.Context, latest func(context.Context
 			if err := coordinate("publish-staged"); err != nil {
 				return err
 			}
+			g.verifiedContent = readVerifiedProof(proof, head, app)
 			trace.outcome = "already_current"
 			return nil
 		}
@@ -173,12 +187,9 @@ func (g *GitHub) prepareContent(ctx context.Context, latest func(context.Context
 		return err
 	}
 	trace.outcome = "verified"
-	var deployed struct {
-		Commit  string `json:"commit"`
-		Outcome string `json:"outcome"`
-	}
-	if readJSON(proof, &deployed) == nil && deployed.Commit == head && (deployed.Outcome == "published" || deployed.Outcome == "already_current") {
-		trace.outcome = deployed.Outcome
+	g.verifiedContent = readVerifiedProof(proof, head, app)
+	if g.verifiedContent.Outcome != "" {
+		trace.outcome = g.verifiedContent.Outcome
 	}
 	return nil
 }

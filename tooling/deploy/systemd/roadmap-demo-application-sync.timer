@@ -3,7 +3,7 @@ Description=Keep the roadmap demo content publisher aligned with successful Acti
 
 [Timer]
 OnBootSec=15s
-OnUnitInactiveSec=20s
+OnUnitInactiveSec=3min
 AccuracySec=1s
 Unit=roadmap-demo-application-sync.service
 

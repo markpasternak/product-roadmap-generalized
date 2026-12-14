@@ -95,9 +95,10 @@ func (c localBuildConfig) coordinatorEnvironment(sha string) []string {
 // The slot represents "look at latest main", not a FIFO of old commits. Even a
 // delayed notification cannot replace a newer pending SHA with an older one.
 type localBuildWorker struct {
-	wake   chan time.Time
-	cancel context.CancelFunc
-	done   chan struct{}
+	wake     chan time.Time
+	activity chan struct{}
+	cancel   context.CancelFunc
+	done     chan struct{}
 }
 
 func newLocalBuildWorker(run func(context.Context)) *localBuildWorker {
@@ -114,10 +115,30 @@ func (c localBuildConfig) jobTimeout() time.Duration {
 // A notification is just a wake-up hint. Startup/timer runs cover missed
 // webhooks, and bounded backoff avoids hammering a broken remote dependency.
 func newReconcilingBuildWorker(run func(context.Context) error, interval, timeout time.Duration) *localBuildWorker {
+	return newActivityWorker(run, interval, timeout, "")
+}
+
+// The only signal crossing into the approval service is a file change. The
+// operator never reads its contents, a commit, a login or any editor input.
+func newActivityWorker(run func(context.Context) error, interval, timeout time.Duration, signal string) *localBuildWorker {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &localBuildWorker{wake: make(chan time.Time, 1), cancel: cancel, done: make(chan struct{})}
+	if signal != "" && interval > 0 {
+		w.activity = make(chan struct{}, 1)
+	}
 	go func() {
 		defer close(w.done)
+		var activeUntil, lastRun, lastSignal time.Time
+		var pulse <-chan time.Time
+		notify := func() {
+			if time.Since(lastSignal) >= 20*time.Second {
+				if err := os.WriteFile(signal, []byte{}, 0600); err != nil {
+					log.Print("application wake unavailable, timer remains enabled")
+				}
+				lastSignal = time.Now()
+				pulse = time.After(20 * time.Second)
+			}
+		}
 		var timer *time.Timer
 		var tick <-chan time.Time
 		delay := interval
@@ -132,32 +153,75 @@ func newReconcilingBuildWorker(run func(context.Context) error, interval, timeou
 			case <-ctx.Done():
 				return
 			case queued = <-w.wake:
-			case queued = <-tick:
+				if w.activity != nil && !queued.IsZero() {
+					delay = interval
+					activeUntil = time.Now().Add(4 * time.Minute)
+					notify()
+				}
+			case <-w.activity:
+				now := time.Now()
+				wasIdle := !now.Before(activeUntil)
+				if next := now.Add(90 * time.Second); next.After(activeUntil) {
+					activeUntil = next
+				}
+				notify()
+				// One prompt refresh on return. Repeated API calls must never reset
+				// the recovery deadline or start a job for every draft save.
+				if !wasIdle {
+					continue
+				}
+				if since := time.Since(lastRun); since < interval {
+					timer.Reset(interval - since)
+					continue
+				}
+			case <-pulse:
+				pulse = nil
+				if time.Now().Before(activeUntil) {
+					notify()
+				}
+				continue
+			case <-tick:
 			}
 			if ctx.Err() != nil {
 				return
 			}
 			job, cancelJob := context.WithTimeout(ctx, timeout)
 			job = context.WithValue(job, buildWakeKey{}, w.wake)
-			err := run(context.WithValue(job, buildQueuedAtKey{}, queued))
+			if !queued.IsZero() {
+				job = context.WithValue(job, buildQueuedAtKey{}, queued)
+			}
+			err := run(job)
 			cancelJob()
 			if errors.Is(err, errContentSuperseded) {
 				w.enqueue()
 			}
 			if timer != nil {
-				if err == nil {
-					delay = interval
-				} else {
+				lastRun = time.Now()
+				if err != nil {
 					delay = min(delay*2, 5*interval)
+				} else if w.activity != nil && !lastRun.Before(activeUntil) {
+					delay = 5 * interval
+				} else {
+					delay = interval
 				}
 				timer.Reset(delay)
 			}
 		}
 	}()
 	if interval > 0 {
-		w.enqueue()
+		w.wake <- time.Time{} // Startup is not activity.
 	}
 	return w
+}
+
+func (w *localBuildWorker) noteActivity() {
+	if w == nil || w.activity == nil {
+		return
+	}
+	select {
+	case w.activity <- struct{}{}:
+	default:
+	}
 }
 
 func (w *localBuildWorker) enqueue() {
@@ -196,7 +260,11 @@ func (g *GitHub) startLocalBuild() {
 	if c.Mode == "content" || c.Mode == "shadow" {
 		interval = time.Minute
 	}
-	g.localBuild = newReconcilingBuildWorker(func(ctx context.Context) error {
+	signal := ""
+	if c.Mode == "content" && !c.PublicationPaused {
+		signal = filepath.Join(g.cfg.StateDir, "application-sync")
+	}
+	g.localBuild = newActivityWorker(func(ctx context.Context) error {
 		ctx, trace, _ := ensureBuildTiming(ctx)
 		var result error
 		defer func() { trace.finish(ctx, result) }()
@@ -209,7 +277,7 @@ func (g *GitHub) startLocalBuild() {
 			return result
 		}
 		if c.Mode == "content" || c.Mode == "shadow" {
-			result = g.prepareContent(ctx, g.latestBuildHead, g.contentRenderer.run)
+			result = g.prepareContent(ctx, g.contentHead, g.contentRenderer.run)
 		} else {
 			result = g.prepareBuild(ctx, g.latestBuildHead, runLocalBuildCommands)
 		}
@@ -225,7 +293,7 @@ func (g *GitHub) startLocalBuild() {
 			log.Printf("local build completed, mode=%s, duration=%s", c.Mode, time.Since(started))
 		}
 		return result
-	}, interval, c.jobTimeout())
+	}, interval, c.jobTimeout(), signal)
 }
 
 // Only one editor instance owns this state directory. A crash can leave a

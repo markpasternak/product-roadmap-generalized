@@ -7,13 +7,21 @@ declare const __BUILD_COMMIT__: string | undefined;
 
 export const BUILD_COMMIT: string = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
 
+let inFlightVersion: Promise<string | null> | undefined;
+
 /** Fetches the commit currently deployed, bypassing caches. Null on any failure. */
-export async function fetchDeployedCommit(): Promise<string | null> {
+export function fetchDeployedCommit(): Promise<string | null> {
+  // The live marker and Actions progress timers can fire together. Never
+  // reuse a completed response across a publish, a rollback or a retry.
+  return (inFlightVersion ??= readCommit().finally(() => { inFlightVersion = undefined; }));
+}
+
+async function readCommit(): Promise<string | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3000);
   try {
     const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
-    const res = await fetch(base + '/version.json?t=' + Date.now(), { cache: 'no-store', signal: controller.signal });
+    const res = await fetch(base + '/version.json', { cache: 'no-store', redirect: 'error', signal: controller.signal });
     if (!res.ok) return null;
     const data = await res.json();
     return typeof data?.commit === 'string' ? data.commit : null;
@@ -50,7 +58,7 @@ export function watchForNewVersion(onNewer: () => void, intervalMs = 15000): () 
     // A backgrounded tab has nothing to gain from polling every 15s (nobody's watching for
     // the reload prompt) and every poll is a wasted request — skip it; the next visible tick
     // picks up right where this left off (nothing is latched by skipping).
-    if (typeof document !== 'undefined' && document.hidden) return;
+    if ((typeof document !== 'undefined' && document.hidden) || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
     inFlight = true;
     isNewerVersionLive()
       .then((newer) => {

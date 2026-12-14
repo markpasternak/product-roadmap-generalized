@@ -98,6 +98,7 @@ test('already-current preflight verifies application identity and the served sna
 test('local reuse cannot replace a different live application after fallback or rollback', async t => {
   const f = await fixture(t); f.setCurrent();
   assert.equal((await preflight({ ...f.config, reuseApplication: true })).alreadyCurrent, true);
+  assert.equal(f.calls.length, 5); // status, manifest, descriptor, snapshot, status
   await assert.rejects(preflight({ ...f.config, reuseApplication: true, application: { ...application, digest: 'd'.repeat(64) } }), /LIVE_APPLICATION_MISMATCH/);
   assert.equal(f.finalized(), 0);
 });
