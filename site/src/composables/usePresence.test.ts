@@ -1,8 +1,10 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
 import { usePresence, type UsePresenceApi } from './usePresence';
 import type { RealtimeMessage, RealtimeUser } from '../lib/share/canvasdrop';
+
+enableAutoUnmount(afterEach);
 
 afterEach(() => {
   delete (globalThis as any).canvasdrop;
@@ -194,4 +196,43 @@ describe('usePresence', () => {
     w.unmount();
     expect(rt.calls.close).toBe(1);
   });
+});
+
+it('suspends presence while hidden, ignores stale replies and replays editing on return', async () => {
+  const rt = installRealtime();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const api = mountHost();
+  api.setEditing(true);
+  expect(rt.channelFactory).not.toHaveBeenCalled();
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event('visibilitychange'));
+  const stale = rt.channel.onPresence.mock.calls[0]![0];
+  hidden.mockReturnValue(true);
+  document.dispatchEvent(new Event('visibilitychange'));
+  document.dispatchEvent(new Event('mousemove'));
+  expect(rt.channelFactory).toHaveBeenCalledTimes(1);
+  expect(rt.calls.close).toBe(1);
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event('visibilitychange'));
+  rt.firePresence([{id:'current',name:'Current'}]);
+  stale([{id:'stale', name:'Stale'}]);
+  await Promise.resolve();
+  expect(api.viewers.value.map(u => u.id)).toEqual(['current']);
+  expect(rt.calls.publish.filter(call => call.event === 'editing')).toHaveLength(2);
+});
+
+it('requires both a visible page and network and never rejoins after teardown', () => {
+  const rt = installRealtime();
+  const api = mountHost();
+  window.dispatchEvent(new Event('offline'));
+  window.dispatchEvent(new Event('pagehide'));
+  window.dispatchEvent(new Event('online'));
+  document.dispatchEvent(new Event('click'));
+  expect(rt.channelFactory).toHaveBeenCalledTimes(1);
+  window.dispatchEvent(new Event('pageshow'));
+  expect(rt.channelFactory).toHaveBeenCalledTimes(2);
+  api.close();
+  document.dispatchEvent(new Event('keydown'));
+  window.dispatchEvent(new Event('online'));
+  expect(rt.channelFactory).toHaveBeenCalledTimes(2);
 });

@@ -43,6 +43,7 @@ const props = withDefaults(defineProps<{
   pending?: 'edited' | 'new' | 'deleted';
   /** Active board search query; rendered as quiet highlights on matching text outside presentation mode. */
   highlightQuery?: string;
+  highlightWords?: string[];
   /** View preference. The selected cover itself is item content. */
   showCover?: boolean;
   /** Internal-only personal preference; presentation cards never show taxonomy. */
@@ -145,6 +146,7 @@ function onRenameKeydown(e: KeyboardEvent) {
   }
 }
 
+const highlightWords = computed(() => (highlightQuery.value ? props.highlightWords : undefined));
 const highlightQuery = computed(() => (props.client ? '' : (props.highlightQuery ?? '').trim()));
 const coverSrc = computed(() => {
   if (!props.showCover || !props.item.cover) return '';
@@ -234,7 +236,7 @@ const discardTitle = computed(() => (isRestore.value ? 'Restore' : 'Discard chan
           @click="onTitleClick"
           @dblclick="onTitleDblClick"
         >
-          <HighlightedText :text="item.title" :query="highlightQuery" />
+          <HighlightedText :text="item.title" :query="highlightQuery" :words="highlightWords" />
           <span
             v-if="pending === 'new'"
             data-test="pending-new-label"
@@ -259,7 +261,7 @@ const discardTitle = computed(() => (isRestore.value ? 'Restore' : 'Discard chan
           @blur="commitRename"
         />
         <p v-if="item.oneliner" class="roadmap-card-oneliner text-body-sm text-text-subtle-default mt-1.5 line-clamp-2">
-          <HighlightedText :text="item.oneliner" :query="highlightQuery" />
+          <HighlightedText :text="item.oneliner" :query="highlightQuery" :words="highlightWords" />
         </p>
       </div>
     </div>

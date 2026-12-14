@@ -477,7 +477,7 @@ describe("account drafts and recoverable publication", () => {
     await vi.advanceTimersByTimeAsync(4000);
     expect(status(w).text()).toContain('Your changes are live');
   });
-  it('backs off the initiating client after the twenty-second fast window', async () => {
+  it('bounds live checks during publication and backs off after the initial burst', async () => {
     const w = await editing();
     vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
     vi.mocked(fetchDeployedCommit).mockResolvedValue('c'.repeat(40));
@@ -488,6 +488,7 @@ describe("account drafts and recoverable publication", () => {
     await flushPromises();
     await vi.advanceTimersByTimeAsync(20000);
     const count = vi.mocked(fetchDeployedCommit).mock.calls.length;
+    expect(count).toBeLessThanOrEqual(29);
     await vi.advanceTimersByTimeAsync(999);
     expect(fetchDeployedCommit).toHaveBeenCalledTimes(count);
     await vi.advanceTimersByTimeAsync(1);

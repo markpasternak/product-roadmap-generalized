@@ -85,6 +85,10 @@ onUnmounted(clearTimer);
 </template>
 
 <style scoped>
+/* The accessible clear button already handles focus and resets the debounce. */
+input[type='search']::-webkit-search-cancel-button {
+  appearance: none;
+}
 @media (pointer: coarse) {
   .search-kbd-hint {
     display: none;

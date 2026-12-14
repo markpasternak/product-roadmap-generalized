@@ -223,7 +223,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	run, err := s.gh.latestDeployRun(r.Context())
 	if err == nil && r.URL.Query().Get("commit") != "" {
-		run.IncludesCommit, err = s.gh.containsCommit(r.Context(), r.URL.Query().Get("commit"), run.HeadSHA)
+		// If both reports are about the same SHA, the live check above
+		// already returned on success. A second check cannot prove more.
+		if run.HeadSHA != deployed {
+			run.IncludesCommit, err = s.gh.containsCommit(r.Context(), commit, run.HeadSHA)
+		}
 	}
 	if err != nil {
 		log.Printf("/api/status: latest deploy run failed: %v", err)

@@ -57,11 +57,13 @@ let renderedPages = 0;
 for (const route of routes) {
   const component = renderer.pageComponents[route.kind];
   const styles = clientStyles(clientManifest, ['src/published-client.ts', `src/components/${component}`]);
-  const seed = renderer.pageSeed(model, manifest.base, route.path);
+  // Only the server renderer needs route data. The browser keeps SSR visible
+    // and mounts after verifying the current snapshot, even after rollback.
+    const seed = renderer.pageSeed(model, manifest.base, route.path);
   const render = async () => {
     renderedPages++;
     const html = await renderer.renderPage(seed, manifest.base, route.path);
-    return renderer.fillTemplate(route.active === 'docs' ? docsTemplate : template, { title: route.title, description: route.description, html, publishedAt: '', ogType: route.kind === 'item' ? 'article' : 'website', seed: { model: seed, application, base: manifest.base, route: route.path }, path: `${manifest.base.slice(1)}${route.path}`,
+    return renderer.fillTemplate(route.active === 'docs' ? docsTemplate : template, { title: route.title, description: route.description, html, publishedAt: '', ogType: route.kind === 'item' ? 'article' : 'website', seed: { model: { audience: model.audience }, application, base: manifest.base, route: route.path }, path: `${manifest.base.slice(1)}${route.path}`,
     client: `${manifest.base}${client.file}`, styles: styles.map(path => `${manifest.base}${path}`) });
   };
   // Aggregate routes include the whole board and change on every item edit.

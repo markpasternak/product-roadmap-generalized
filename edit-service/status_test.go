@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -182,5 +183,25 @@ func TestStatusRequiresSessionEvenWithLiveProof(t *testing.T) {
 	s.ServeHTTP(rec, httptest.NewRequest("GET", "/api/status?commit="+sha+"&deployed="+sha, nil))
 	if rec.Code != 401 {
 		t.Fatalf("expected 401, got %d", rec.Code)
+	}
+}
+
+func TestStatusAncestryUsesLocalObjectsWithoutFetchingOrCheckingOut(t *testing.T) {
+	g, first := buildFixture(t)
+	// There is no remote or App key. A fetch or an authentication attempt fails.
+	gitTest(t, g.repoRoot(), "commit", "--allow-empty", "-m", "next")
+	next := gitTest(t, g.repoRoot(), "rev-parse", "HEAD")
+	before := gitTest(t, g.repoRoot(), "worktree", "list", "--porcelain")
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{{first, next, true}, {next, first, false}, {next, next, true}, {"", first, false}, {"--help", next, false}} {
+		ok, err := g.containsCommit(context.Background(), tc.a, tc.b)
+		if err != nil || ok != tc.want {
+			t.Fatalf("ancestry %s..%s: %v, %v", tc.a, tc.b, ok, err)
+		}
+	}
+	if gitTest(t, g.repoRoot(), "worktree", "list", "--porcelain") != before {
+		t.Fatal("status changed worktrees")
 	}
 }

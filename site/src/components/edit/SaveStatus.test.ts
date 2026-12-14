@@ -10,6 +10,8 @@ describe('save status lifecycle', () => {
     }, issues: [{ id: 'B', title: 'Second', field: 'title', message: 'Title is required' }] } });
     expect(w.get('[data-test="sync"]').text()).toBe('Publish all changes · 2 items');
     expect(w.text()).toContain('Old');
+    expect(w.text()).toContain('Before');
+    expect(w.text()).toContain('After');
     expect(w.text()).toContain('New');
     await w.get('.save-status-issues button').trigger('click');
     expect(w.emitted('review')).toEqual([['B', 'title']]);
@@ -72,5 +74,19 @@ it('offers GitHub sign-in instead of a publication that will fail', async () => 
   await w.get('[data-test="sign-in-again"]').trigger('click');
   expect(w.emitted('signin')).toHaveLength(1);
   expect(w.emitted('publish')).toBeUndefined();
+  w.unmount();
+});
+
+it('links a confirmed commit while distinguishing newer unpublished work', async () => {
+  const sha = 'a'.repeat(40);
+  const w = mount(SaveStatus, { props: {dirty:1, publication:{sha,stage:'live'}} });
+  expect(w.text()).toContain('1 unpublished change');
+  expect(w.text()).toContain('Earlier changes are live');
+  expect(w.text()).not.toContain('Your changes are live');
+  const link = w.get('a[aria-label="View commit aaaaaaa on GitHub"]');
+  expect(link.attributes('href')).toMatch(new RegExp('/commit/' + sha + '$'));
+  await w.setProps({publication:{sha:'bad/sha',stage:'superseded'}});
+  expect(w.find('a').exists()).toBe(false);
+  expect(w.text()).toContain('waiting for the newer build');
   w.unmount();
 });

@@ -51,6 +51,17 @@ For an optional local configuration, copy `site/.env.example` to `site/.env`. A 
 
 ## How it works
 
+A search can reveal matches in hidden horizons or widen to other products
+without clearing the remaining filters. Quoted words match exactly. If you see a
+spelling suggestion, choose **Search exactly** to try your original spelling.
+
+The first HTML response contains the rendered page and a small application
+identifier. The interactive view loads from the checksum-verified snapshot.
+Hidden or offline tabs pause routine update checks and leave presence. Visible
+tabs check less often after inactivity and wake on interaction. After publishing,
+the editor links to the Git commit and reports separately when the change
+is confirmed live. Any newer draft remains unpublished.
+
 ```text
 content/items/*.md + content/assets/
                  │

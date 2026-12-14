@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -21,17 +22,44 @@ func (g *GitHub) containsCommit(ctx context.Context, ancestor, descendant string
 	if !gitSHA.MatchString(ancestor) || !gitSHA.MatchString(descendant) {
 		return false, nil
 	}
-	ok := false
-	err := g.withRepository(ctx, func(root string) error {
-		token, err := g.installationToken(ctx)
-		if err != nil {
-			return err
+	if ancestor == descendant {
+		return true, nil
+	}
+	// These are immutable object IDs. Ancestry never requires a checkout.
+	// Use the existing object database and fetch once only on a cold miss.
+	g.repoMu.Lock()
+	defer g.repoMu.Unlock()
+	check := func() (bool, error) {
+		_, err := g.runGit(ctx, "", g.repoRoot(), "merge-base", "--is-ancestor", ancestor, descendant)
+		if err == nil {
+			return true, nil
 		}
-		_, err = g.runGit(ctx, token, root, "merge-base", "--is-ancestor", ancestor, descendant)
-		ok = err == nil
-		return nil
-	})
-	return ok, err
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return false, nil
+		}
+		return false, err
+	}
+	if ok, err := check(); err == nil {
+		return ok, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	token, err := g.installationToken(ctx)
+	if err != nil {
+		return false, err
+	}
+	if err = g.fetchMainLocked(ctx, token); err != nil {
+		return false, err
+	}
+	// A ref may have been removed or belong to an unmerged run. Never
+	// infer success from an unknown object or reveal Git diagnostics.
+	ok, err := check()
+	if err != nil {
+		return false, ctx.Err()
+	}
+	return ok, nil
 }
 func (g *GitHub) itemsAt(ctx context.Context, sha string) (map[string]RepoFile, error) {
 	if !gitSHA.MatchString(sha) {
