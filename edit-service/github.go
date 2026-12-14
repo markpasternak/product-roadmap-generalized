@@ -47,6 +47,7 @@ type GitHub struct {
 	instTok           string
 	instExp           time.Time
 	localBuild        *localBuildWorker
+	verifiedContent   contentProof // owned by the single local build loop
 	contentRenderer   contentRenderer
 }
 

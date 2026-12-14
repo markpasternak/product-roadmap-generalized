@@ -143,6 +143,9 @@ func (s *Server) session(r *http.Request) string {
 	if !ok {
 		return ""
 	}
+	if s.gh != nil {
+		s.gh.localBuild.noteActivity()
+	}
 	return login
 }
 

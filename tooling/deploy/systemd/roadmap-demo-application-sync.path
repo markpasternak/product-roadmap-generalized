@@ -1,0 +1,9 @@
+[Unit]
+Description=Wake application verification on editor and publication activity
+
+[Path]
+PathChanged=/var/lib/roadmap-demo-editor/application-sync
+Unit=roadmap-demo-application-sync.service
+
+[Install]
+WantedBy=multi-user.target

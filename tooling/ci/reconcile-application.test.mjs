@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, readdir } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateKeyPairSync, verify as verifySignature } from 'node:crypto';
-import { applicationGroup, reconcileApplication, selectedApplication, installationToken } from '../deploy/reconcile-application.mjs';
+import { applicationGroup, syncApplication, reconcileApplication, selectedApplication, installationToken } from '../deploy/reconcile-application.mjs';
 import { sha256 } from '../../site/scripts/application-package.mjs';
 const profile = { siteUrl: 'https://example.test', base: '/', audience: 'internal', editApi: 'https://api.example.test', canvasBackend: 'true' };
 const release = { applicationCommit: 'a'.repeat(40), applicationPackage: 'b'.repeat(64), contentSchema: 1, profile: sha256(JSON.stringify(profile)) };
@@ -102,4 +102,41 @@ test('installation authentication requests only this repository and read permiss
   });
   assert.equal(token, 'test-installation-token');
   await assert.rejects(installationToken(env, async () => new Response(null, { status: 403 })), /INSTALLATION_TOKEN_HTTP_403/);
+});
+
+test('only an unchanged authenticated status can skip the full read, for at most 30 minutes', async t => {
+  const f = await fixture(t);
+  const version = { id: 'v1', number: 1, releaseId: 'r1' };
+  const canvas = { publicationState: 'published', publicationToken: 'epoch', currentVersionId: 'v1', currentVersion: version };
+  let at = 1000, statuses = 0;
+  const reads = [];
+  const sync = () => syncApplication({ ...f.args, readLive: async observed => {
+    reads.push(observed);
+    return { release };
+  } }, { observe: async () => { statuses++; return canvas; }, now: () => at });
+  assert.equal((await sync()).outcome, 'promoted');
+  assert.deepEqual(reads, [canvas, undefined]);
+  assert.equal((await sync()).outcome, 'already_approved');
+  at += 29 * 60_000;
+  assert.equal((await sync()).outcome, 'unchanged');
+  assert.equal(reads.length, 3);
+  assert.equal(statuses, 3);
+  at += 60_000;
+  assert.equal((await sync()).outcome, 'already_approved');
+  canvas.publicationToken = 'rollback';
+  assert.equal((await sync()).outcome, 'already_approved');
+  version.releaseId = 'r2';
+  assert.equal((await sync()).outcome, 'already_approved');
+  canvas.currentVersionId = version.id = 'v2';
+  assert.equal((await sync()).outcome, 'already_approved');
+  assert.equal(f.downloads(), 1);
+  assert(!(await readFile(f.pointer + '.sync', 'utf8')).includes('rollback'));
+  await writeFile(f.pointer + '.sync', '{');
+  assert.equal((await sync()).outcome, 'already_approved');
+  await writeFile(f.pointer, JSON.stringify(f.previous));
+  f.args.find = async () => { throw Error('UNTRUSTED_APPLICATION_ARTIFACT'); };
+  await assert.rejects(sync(), /UNTRUSTED/);
+  assert.deepEqual(await f.read(), f.previous);
+  canvas.publicationState = 'unpublished';
+  assert.equal((await sync()).outcome, 'unpublished');
 });

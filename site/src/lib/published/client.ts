@@ -125,6 +125,11 @@ export function watchPublishedContent(options: {
   let failures = 0;
   let checkedAt = 0;
   let burstUntil = 0;
+  let activeAt = Date.now();
+  const idleAfter = 180000;
+  // These local timestamps are discarded with the page. No activity events
+  // or identifiers leave the tab.
+  const activityEvents = ['pointerdown', 'keydown', 'input', 'scroll'];
   let observedRevision = current ? `${current.commit}:${current.content.hash}` : '';
   let refreshRequested = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -133,8 +138,12 @@ export function watchPublishedContent(options: {
   const status = (value: RefreshStatus) => { if (!stopped) options.status(win.navigator.onLine === false ? 'offline' : value); };
   const schedule = () => {
     clearTimeout(timer);
-    const interval = Date.now() < burstUntil ? 2000 : 20000;
-    if (!stopped && available()) timer = setTimeout(check, refreshRequested ? 0 : Math.min(interval * 2 ** failures, 60000));
+    if (stopped || !available()) return;
+    const now = Date.now();
+    const idle = now - activeAt;
+    const interval = now < burstUntil ? 2000 : idle < idleAfter ? 20000 : idle < 600000 ? 120000 : 300000;
+    const delay = Math.max(interval, Math.min(interval * 2 ** failures, 60000));
+    timer = setTimeout(check, refreshRequested ? 0 : delay);
   };
   function flush() {
     if (stopped || !pending || inFlight || !available()) return;
@@ -172,7 +181,10 @@ export function watchPublishedContent(options: {
         }
         const release = parseRelease(value);
         const revision = `${release.commit}:${release.content.hash}`;
-        if (revision !== observedRevision) { observedRevision = revision; burstUntil = Date.now() + 60000; }
+        if (revision !== observedRevision) {
+          if (observedRevision) burstUntil = Date.now() + 60000;
+          observedRevision = revision;
+        }
         if (current && release.commit === current.commit && release.content.hash === current.content.hash) { pending = undefined; status('current'); break; }
         if (pending?.release.content.hash === release.content.hash) { pending.release = release; break; }
         pending = undefined;
@@ -196,15 +208,32 @@ export function watchPublishedContent(options: {
       schedule();
     }
   }
-  const wake = () => { if (!available()) { clearTimeout(timer); if (win.navigator.onLine === false) status('offline'); } else void check(); };
+  const wake = () => {
+    if (!available()) {
+      clearTimeout(timer);
+      if (win.navigator.onLine === false) status('offline');
+      return;
+    }
+    activeAt = Date.now();
+    void check();
+  };
+  const interact = () => {
+    if (!available()) return;
+    const now = Date.now();
+    const wasIdle = now - activeAt >= idleAfter;
+    activeAt = now;
+    if (wasIdle) void check();
+  };
+  for (const event of activityEvents) doc.addEventListener(event, interact, { capture: true, passive: true });
   doc.addEventListener('visibilitychange', wake);
   for (const event of ['focus', 'online', 'offline']) win.addEventListener(event, wake);
   void check();
   return {
     check, flush,
-    refresh() { refreshRequested = true; void check(); },
+    refresh() { activeAt = Date.now(); refreshRequested = true; void check(); },
     stop() {
       stopped = true; pending = undefined; controller?.abort(); clearTimeout(timer);
+      for (const event of activityEvents) doc.removeEventListener(event, interact, true);
       doc.removeEventListener('visibilitychange', wake);
       for (const event of ['focus', 'online', 'offline']) win.removeEventListener(event, wake);
     },

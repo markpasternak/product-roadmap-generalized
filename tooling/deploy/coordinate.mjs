@@ -43,7 +43,7 @@ async function get(config, suffix = '') {
   return responseJSON(response);
 }
 
-async function status(config) {
+export async function status(config) {
   const canvas = await get(config);
   if (typeof canvas.publicationToken !== 'string' || !canvas.publicationToken || !Object.hasOwn(canvas, 'currentVersion')) fail('COORDINATION_UNAVAILABLE');
   return canvas;
@@ -82,21 +82,23 @@ export async function preflight(config, { observed } = {}) {
   // bind that identity later, but must keep the token captured before building.
   const canvas = observed ?? await status(config);
   if (typeof canvas.publicationToken !== 'string' || !canvas.publicationToken) fail('COORDINATION_UNAVAILABLE');
-  if (config.reuseApplication) {
+  const alreadyCurrent = isCurrent(canvas, releaseId);
+  // verify() already proves the application, profile, manifest and snapshot.
+  // Read the live descriptor separately only when preparing a different release.
+  if (config.reuseApplication && (!alreadyCurrent || !config.application)) {
     const { release } = await readCurrentRelease(config, canvas);
     if (!config.application || release?.applicationCommit !== config.application.source || release?.applicationPackage !== config.application.digest ||
         release?.profile !== digest(JSON.stringify(Object.fromEntries(profileKeys.map(key => [key, config.profile[key]]))))) fail('LIVE_APPLICATION_MISMATCH');
   }
-  const alreadyCurrent = isCurrent(canvas, releaseId);
-  if (alreadyCurrent) await verify(config);
+  if (alreadyCurrent) await verify(config, undefined, undefined, canvas);
   return { releaseId, api: config.api, expectedPublicationToken: canvas.publicationToken, alreadyCurrent };
 }
 
 // On the cheap already-current path there is no local build to compare. Record
 // identity proof explicitly; only a fresh upload gets full local-file hash proof.
-export async function verify(config, dist, expectedManifest) {
+export async function verify(config, dist, expectedManifest, observed) {
   const releaseId = releaseIdentity(config);
-  const before = await status(config);
+  const before = observed ?? await status(config);
   if (!isCurrent(before, releaseId)) fail('RELEASE_NOT_CURRENT');
   const manifest = await get(config, '/files');
   const response = await request(config, '/files?path=version.json');

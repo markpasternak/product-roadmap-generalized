@@ -75,15 +75,20 @@ ROADMAP_LOCAL_BUILD_MODE=content
 ROADMAP_APPLICATION_POINTER=/absolute/private/path/approved-pointer.json
 GITHUB_WEBHOOK_SECRET=<separate random webhook secret>
 CANVAS_DROP_TOKEN=<existing per-canvas deployment token>
-CANVAS_API_URL=https://roadmapdemo.canvas-drop.com/v1/canvases/01a0152e-2c0d-726b-9235-298bf5d46ff8
+CANVAS_API_URL=https://canvas-drop.com/v1/canvases/01a0152e-2c0d-726b-9235-298bf5d46ff8
 ROADMAP_APPLICATION_GROUP=roadmap-demo-application
 ```
 
 Keep the five existing profile variables exactly matching Actions. Empty/disabled
 mode or missing Canvas credentials disables publication. `shadow` prepares and
 checks but never invokes the Canvas coordinator. A failure cannot change save
-success or mark a publication live. Startup and a 60-second timer reconcile latest
-main; failures back off up to five minutes, while new push hints can wake it sooner.
+success or mark a publication live. Startup, successful pushes and signed main webhooks
+wake the worker immediately. Content recovery checks run every five minutes at
+rest and every minute during editing. Errors back off to five minutes.
+After full verification a matching Git ref, approved pointer, published state,
+token, version and release can skip checkout and subprocesses. Restart, expiry
+(30 minutes) or a change requires full verification. The shortcut cannot activate
+a release or authorize executable code.
 Content jobs have a 17-minute outer deadline, allowing preparation plus the staged
 session's 15-minute budget; individual HTTP calls remain bounded. Shadow and legacy
 jobs retain a two-minute deadline. Superseded preparation requests its next run
@@ -155,8 +160,17 @@ downloaded files or images already held in page memory.
 
 ## Automatic handover after Actions application releases
 
-The demo runs `roadmap-demo-application-sync.timer` every 20 seconds. Its separate
-root-owned operator code reads the authenticated active application identity,
+The demo runs `roadmap-demo-application-sync.timer` every three minutes at rest.
+Enable the matching `.path` unit alongside the timer. The worker touches an empty
+`application-sync` file in its state directory at most every 20 seconds during
+authenticated API activity (90 seconds) or after a push (four minutes).
+The operator never consumes editor data. It independently reads Canvas status,
+and skips the manifest and descriptor only while a root-only fingerprint of
+that publication epoch, profile, target and approval is unchanged. The fingerprint
+expires after 30 minutes and is never renewed by a cache hit. Removing
+`approved.json.sync` forces the next full read. Use Node 24 for both services.
+
+The separate root-owned operator code reads the authenticated active application identity,
 then independently authenticates the exact successful main Actions workflow,
 private artifact/archive digest, package digest, profile and complete file
 inventory. It never executes downloaded package code during approval. Packages
@@ -178,15 +192,15 @@ It does not restart the editor or interrupt drafts/publications.
 Install the reviewed operator files preserving their repository-relative paths
 under `/opt/roadmap-demo-operator`: `tooling/deploy/{reconcile-application,application-artifact,coordinate,staged}.mjs`,
 `tooling/deploy/extract-application.py` and `site/scripts/application-package.mjs`.
-Keep that directory root-owned and not writable by the editor. Install the two
+Keep that directory root-owned and not writable by the editor. Install the three
 units from `tooling/deploy/systemd/`, create the stable system group
 `roadmap-demo-application`, and install
 `roadmap-demo-editor-application-group.conf` as an editor service drop-in. The
 editor's transient user receives read-only package access through that group;
 the approval timer therefore does not need to start a deliberately stopped
-editor merely to resolve its transient group. Then enable the timer. Systemd permits
+editor merely to resolve its transient group. Then enable the timer and path unit. Systemd permits
 writes only to `/opt/roadmap-demo-applications` and private temporary storage; the
 GitHub App key is supplied through a systemd credential. Explicit `promote`
 remains available for recovery. When pausing for rollback/unpublish, stop the
-sync timer too, in addition to both publication paths, and restart it only after
+sync timer and path unit too, along with both publishers. Resume only after
 restoring the intended active application.
