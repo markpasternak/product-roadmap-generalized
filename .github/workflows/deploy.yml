@@ -29,7 +29,7 @@ concurrency:
 
 env:
   CANVAS_ID: 01a0152e-2c0d-726b-9235-298bf5d46ff8
-  CANVAS_HOST: roadmapdemo.canvas-drop.com
+  CANVAS_HOST: canvas-drop.com
   SITE_URL: https://roadmapdemo.canvas-drop.com
   SITE_BASE: /
   SITE_AUDIENCE: internal
