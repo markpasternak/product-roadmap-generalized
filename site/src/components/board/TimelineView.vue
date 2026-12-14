@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useTimelineDate } from '../../composables/useTimelineDate';
 import Select from '../ui/Select.vue';
 import { productColor } from '../../lib/display';
 import type { ItemVM } from '../../lib/filters';
@@ -12,7 +13,8 @@ const config = computed(() => { const s = timelineSettings(props.settings); retu
 const model = computed(() => timelineModel(props.items, config.value));
 const displayGroups = computed(() => props.reverseGroups ? [...model.value.groups].reverse() : model.value.groups);
 const groups = computed(() => [{ value: 'product', label: 'Product' }, ...(!props.client ? [{ value: 'owner', label: 'Owner' }, { value: 'tag', label: 'Tag' }] : []), { value: 'stage', label: 'Stage' }, { value: 'none', label: 'None' }]);
-const today = computed(() => (dateDay(todayDate())! - dateDay(model.value.range.from)!) / (dateDay(model.value.range.to)! - dateDay(model.value.range.from)! + 1) * 100);
+const date = useTimelineDate();
+const today = computed(() => (dateDay(date.value)! - dateDay(model.value.range.from)!) / (dateDay(model.value.range.to)! - dateDay(model.value.range.from)! + 1) * 100);
 const change = (patch: Partial<TimelineSettings>) => emit('settings', { ...config.value, ...patch });
 const barStyle = (item: ItemVM) => { const p = model.value.position(item); return { left: `${p.left}%`, width: `${p.width}%`, padding: p.width < 4 ? '0' : '0 10px', fontSize: p.width < 4 ? '0' : '12px', '--product': productColor[item.product as keyof typeof productColor] ?? 'var(--color-accent-brand-default)' }; };
 </script>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { currentViewer } from '../../lib/share/identity';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { PhGithubLogo } from '@phosphor-icons/vue';
 import Avatar from './Avatar.vue';
@@ -56,7 +57,7 @@ onMounted(async () => {
   if (IS_PUBLIC) return;
   const cd = getCanvasdrop();
   if (!cd) return;
-  try { author.value = await cd.me(); }
+  try { author.value = await currentViewer(cd); }
   catch { author.value = null; }
 });
 onUnmounted(() => document.removeEventListener('pointerdown', onPointer));

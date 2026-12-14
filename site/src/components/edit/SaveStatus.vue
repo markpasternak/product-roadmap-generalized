@@ -35,13 +35,19 @@ const scope = computed(() => {
   const count = props.summary.edited.length + props.summary.created.length + props.summary.deleted.length;
   return [count ? `${count} ${count === 1 ? 'item' : 'items'}` : '', props.summary.resources ? `${props.summary.resources} file changes` : '', props.summary.reorderLanes ? 'priorities' : ''].filter(Boolean).join(' · ');
 });
+const commit = computed(() => {
+  const sha = props.publication?.sha;
+  return sha && /^[a-f0-9]{40}$/.test(sha) ? { href: "https://github.com/markpasternak/product-roadmap-generalized/commit/" + sha, short: sha.slice(0, 7) } : null;
+});
 const publicationText = computed(() => props.publication?.stage === 'live'
-  ? 'Your changes are live'
+  ? (props.dirty ? 'Earlier changes are live' : 'Your changes are live')
   : props.publication?.stage === 'failed'
-    ? 'Changes saved · site update failed'
+    ? 'Changes saved to Git · site update failed'
     : props.publication?.stage === 'no_build'
-      ? 'Changes saved · live update not confirmed'
-      : 'Changes saved · updating the site…');
+      ? 'Changes saved to Git · live update not confirmed'
+      : props.publication?.stage === 'superseded'
+          ? 'Changes saved to Git · waiting for the newer build'
+          : 'Changes saved to Git · updating the site…');
 const primary = computed(() => props.pending ? 'Publishing your changes…'
   : props.dirty ? `${props.dirty} unpublished ${props.dirty === 1 ? 'change' : 'changes'}`
     : showPublication.value ? publicationText.value
@@ -62,7 +68,8 @@ const primary = computed(() => props.pending ? 'Publishing your changes…'
       </ul>
       <p v-if="blockedReason && !pending" class="save-status-secondary">{{ blockedReason }} <button v-if="workspaceError" type="button" class="save-status-link" @click="emit('retry-workspace')">Retry loading workspace</button></p>
       <div v-if="showPublication && !pending" class="save-status-secondary publication-status">
-        <span v-if="dirty">{{ publicationText }}</span>
+        <span v-if="dirty" role="status">{{ publicationText }}</span>
+        <a v-if="commit" :href="commit.href" target="_blank" rel="noopener noreferrer" :aria-label="'View commit ' + commit.short + ' on GitHub'">Commit <code>{{ commit.short }}</code></a>
         <span v-if="publication?.stage === 'no_build'">Your changes are safe. You can keep working.</span>
         <a v-if="publication?.htmlUrl" :href="publication.htmlUrl" target="_blank" rel="noopener">View build</a>
         <button v-if="publication?.stage === 'failed' || publication?.stage === 'no_build'" type="button" class="save-status-link" @click="$emit('retry')">Check again</button>
@@ -73,7 +80,9 @@ const primary = computed(() => props.pending ? 'Publishing your changes…'
         <div class="save-status-review-body">
           <article v-for="item in summary.edited" :key="item.id">
             <button type="button" class="save-status-link" @click="emit('review', item.id)">Edited · {{ item.title }}</button>
-            <dl v-for="change in item.changes" :key="change.label"><dt>{{ change.label }}</dt><dd><span class="save-status-before">{{ change.before || 'Empty' }}</span><span aria-hidden="true"> → </span><span>{{ change.after || 'Empty' }}</span></dd></dl>
+            <dl v-for="change in item.changes" :key="change.label"><dt>{{ change.label }}</dt><dd><div class="save-status-before"><span>Before</span><span>{{ change.before || 'Empty' }}</span></div>
+                <div class="save-status-after"><span>After</span><span>{{ change.after || 'Empty' }}</span></div>
+              </dd></dl>
           </article>
           <p v-for="item in summary.created" :key="item.id"><button type="button" class="save-status-link" @click="emit('review', item.id)">New · {{ item.title || 'Untitled item' }}</button></p>
           <p v-for="(item, i) in summary.deleted" :key="`d-${i}`">Will delete · {{ item.title }}</p>
@@ -117,4 +126,22 @@ const primary = computed(() => props.pending ? 'Publishing your changes…'
 button:disabled { opacity:.5; cursor:default; }
 button:focus-visible,summary:focus-visible,a:focus-visible { outline:2px solid var(--color-accent-brand-default); outline-offset:3px; }
 @media(max-width:640px) { .save-status { align-items:stretch; flex-direction:column; padding:1rem; } .save-status-actions { justify-content:flex-end; } }
+.save-status-review-body dd {
+  margin: 0.25rem 0 0;
+}
+.save-status-before, .save-status-after {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+  gap: 0.4rem;
+  padding: 0.2rem 0;
+}
+.save-status-after {
+  color: var(--color-text-primary-default);
+}
+.save-status-before > :first-child, .save-status-after > :first-child {
+  font-weight: 600;
+}
+.publication-status code {
+  font-variant-numeric: tabular-nums;
+}
 </style>

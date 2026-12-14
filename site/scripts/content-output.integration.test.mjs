@@ -55,6 +55,10 @@ test('compiled publication keeps references and bytes atomic through upload, rep
   }
   const first = await prepare('first');
   assert.equal(first.candidate.release.commit, firstCommit);
+  const home = await first.text('index.html');
+  const seed = home.match(/<script[^>]+id="published-seed"[^>]*>(.+?)<\/script>/s);
+  assert(seed);
+  assert.deepEqual(JSON.parse(seed[1]).model, { audience: application.audience });
   assert(first.files.has('item/PUBLIC-1/index.html'));
   assert(first.files.has('docs/prd/public-brief/index.html'));
   for (const id of ['image', 'video', 'pdf', 'attachment']) assert([...first.files.keys()].some(path => path.startsWith(`assets/ast_${id}/`)));

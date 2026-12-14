@@ -14,12 +14,12 @@ defineEmits<{
     <span
       v-for="chip in chips"
       :key="chip.key"
-      class="roadmap-quiet-chip text-single-sm-medium text-text-primary-default inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border-subtle-default/70 px-2 py-1"
+      class="roadmap-quiet-chip text-single-sm-medium text-text-primary-default inline-flex max-w-full min-h-8 items-center gap-1.5 rounded-lg border border-border-subtle-default/70 px-2 py-1"
       data-test="active-filter-chip"
       :data-filter-kind="chip.kind"
       :data-filter-value="chip.value"
     >
-      <span>{{ chip.label }}</span>
+      <span class="min-w-0 [overflow-wrap:anywhere]">{{ chip.label }}</span>
       <button
         type="button"
         class="text-icons-subtle-default hover:text-text-primary-default relative grid size-5 place-items-center rounded transition-colors after:absolute after:-inset-2 after:content-['']"

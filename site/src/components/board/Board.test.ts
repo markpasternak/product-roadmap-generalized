@@ -1972,7 +1972,7 @@ describe('Board — search tuning', () => {
       item({ id: 'TALK-2', title: 'Shipped launch', horizon: 'Completed', text: 'shipped launch' }),
     ]);
 
-    expect(w.get('[data-test="search-results-line"]').text()).toContain('0 results for “shipped”');
+    expect(w.get('[data-test="search-results-line"]').text()).toContain('0 results in view for “shipped”');
     const hint = w.get('[data-test="hidden-lane-match"]');
     expect(hint.text()).toBe('+ 1 more in Completed');
 
@@ -2136,4 +2136,57 @@ it('offers visible horizons under View in timeline mode too', async () => {
   expect(w.get('.view-horizons legend').text()).toBe('Show horizons');
   expect(w.findAll('.view-horizons input')).toHaveLength(5);
   expect(w.find('select[name="group"]').exists()).toBe(false);
+});
+
+describe('Search recovery', () => {
+  it('reveals only matching horizons while keeping the query and selected lanes', async () => {
+    window.history.replaceState(null, '', '/?q=playlist&horizon=Now');
+    const w = await mountBoard([
+      item({id: 'A-1', title:'New playlist', text:'new playlist', horizon:'Candidates'}),
+      item({id: 'A-2', title:'Playlist tools', text:'playlist tools', horizon:'Completed'}),
+      item({id: 'A-3', title:'Elsewhere', text:'elsewhere', horizon:'Later'}),
+    ]);
+    expect(w.get('[aria-label="Reset visible horizons"]').text()).toBe('Reset view');
+    expect(w.text()).toContain('Matches in hidden horizons');
+    expect(w.text()).not.toContain('No matching roadmap items');
+    await w.get('[data-test="reveal-matches"]').trigger('click');
+    await flushPromises();
+    const vm = w.vm as unknown as {horizons:string[]; filters:{q:string}};
+    expect([...vm.horizons].sort()).toEqual(['Candidates','Completed','Now']);
+    expect(vm.filters.q).toBe('playlist');
+    expect(w.text()).toContain('Playlist tools');
+  });
+
+  it('can widen a search to all products without dropping other filters', async () => {
+    window.history.replaceState(null, '', '/?q=playlist&stage=Building&product='+encodeURIComponent(PRODUCTS[0]));
+    const w = await mountBoard([
+      item({id:'B-1', product:PRODUCTS[1], stage:'Building', title:'Playlist tools',text:'playlist tools',horizon:'Now'}),
+      item({id:'B-2', product:PRODUCTS[1], stage:'Shaping', title:'Playlist rules',text:'playlist rules',horizon:'Now'}),
+    ]);
+    expect(w.text()).toContain('1 item matches');
+    await w.get('[data-test="search-all-products"]').trigger('click');
+    await flushPromises();
+    expect((w.vm as unknown as {filters:unknown}).filters).toMatchObject({q:'playlist',stage:['Building'],product:null});
+    expect(w.text()).toContain('Playlist tools');
+    expect(w.text()).not.toContain('Playlist rules');
+  });
+
+  it('selects a failed query for replacement without repeating the search chip', async () => {
+    window.history.replaceState(null,'','/?q=zzznomatches');
+    const w = await mountBoard();
+    expect(w.find('[data-test="active-filter-chips"]').exists()).toBe(false);
+    const input = w.get('input[type="search"]').element as HTMLInputElement;
+    const select = vi.spyOn(input,'select');
+    await w.get('[data-test="edit-search"]').trigger('click');
+    expect(select).toHaveBeenCalledOnce();
+  });
+
+  it('shows typo matches and offers a literal search', async () => {
+    window.history.replaceState(null,'','/?q=playlsit');
+    const w = await mountBoard([item({id:'A-1',title:'Playlist',text:'playlist',horizon:'Now'})]);
+    expect(w.get('[data-test="search-close-matches"]').text()).toContain('playlist');
+    await w.get('[data-test="search-exactly"]').trigger('click');
+    await flushPromises();
+    expect(w.text()).toContain('No matching roadmap items');
+  });
 });

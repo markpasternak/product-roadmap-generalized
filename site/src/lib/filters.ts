@@ -1,5 +1,4 @@
 // Pure filter / search / group logic for the board. No DOM, fully unit-tested.
-import Fuse, { type IFuseOptions } from 'fuse.js';
 import { LEVELS, STAGES } from './schema';
 import { matchesActivity, activityLabel, type ActivityFilter } from './activityFilter';
 import type { ItemHistory } from './itemHistory';
@@ -166,21 +165,6 @@ export const emptyFilters = (): FilterState => ({
   group: 'horizon',
 });
 
-const searchOptions: IFuseOptions<ItemVM> = {
-  includeScore: true,
-  ignoreLocation: true,
-  threshold: 0.35,
-  keys: [
-    { name: 'id', weight: 5 },
-    { name: 'title', weight: 4 },
-    { name: 'oneliner', weight: 3 },
-    { name: 'tags', weight: 2 },
-    { name: 'themes', weight: 2 },
-    { name: 'owner', weight: 1 },
-    { name: 'text', weight: 1 },
-  ],
-};
-const maxSearchScore = 0.4;
 const stopWords = new Set(['a', 'an', 'and', 'for', 'in', 'is', 'of', 'on', 'or', 'the', 'to', 'with']);
 
 function normalizeSearchText(value: string): string {
@@ -196,6 +180,37 @@ export function searchTerms(q: string): string[] {
   const rawTerms = normalizeSearchText(q).split(/\s+/).filter(Boolean);
   const meaningfulTerms = rawTerms.filter((term) => !stopWords.has(term));
   return [...new Set(meaningfulTerms.length ? meaningfulTerms : rawTerms)];
+}
+
+/** A quoted part of the query. Its words match whole and in order; `open` while the closing quote is still to come. */
+export interface SearchPhrase {
+  words: string;
+  open: boolean;
+}
+
+/** The query as loose words (each matches the start of a word, typos allowed) and "quoted" phrases (exact). */
+export function parseSearchQuery(q: string): { terms: string[]; phrases: SearchPhrase[] } {
+  const phrases: SearchPhrase[] = [];
+  const rest = q.replace(/["“”]([^"“”]*)(["“”]?)/g, (_match, inner: string, close: string) => {
+    const words = normalizeSearchText(inner);
+    if (words && !phrases.some((p) => p.words === words)) phrases.push({ words, open: !close });
+    return ' ';
+  });
+  return { terms: rest.trim() ? searchTerms(rest) : [], phrases };
+}
+
+/** Whether `text` (already normalized) holds the phrase as whole words; an open phrase may end mid-word. */
+function hasPhrase(text: string, phrase: SearchPhrase): boolean {
+  return ` ${text} `.includes(` ${phrase.words}${phrase.open ? '' : ' '}`);
+}
+
+/** The same search with every typo-matched word quoted, so it only matches as written. */
+export function exactSearchQuery(search: Pick<SearchContext, 'terms' | 'phrases' | 'closeMatches'>): string {
+  const corrected = new Set((search.closeMatches ?? []).map((m) => m.term));
+  return [
+    ...(search.phrases ?? []).map((p) => `"${p.words}"`),
+    ...search.terms.map((t) => (corrected.has(t) ? `"${t}"` : t)),
+  ].join(' ');
 }
 
 export function buildSearchText(parts: {
@@ -419,75 +434,151 @@ export function matchesStructuredFilters(it: ItemVM, f: FilterState, cutoff = st
   return true;
 }
 
+export interface CloseMatch {
+  term: string;
+  words: string[];
+}
+
 export interface SearchContext {
   query: string;
   terms: string[];
   items: ItemVM[];
   ids: Set<string> | null;
+  /** Quoted parts of the query, matched exactly. */
+  phrases?: SearchPhrase[];
+  /** Set when a word only matched through a typo, so the board can say what it searched for. */
+  closeMatches?: CloseMatch[];
 }
 
 const normalizedTextCache = new WeakMap<ItemVM, string>();
-const fuseCache = new WeakMap<ItemVM[], Fuse<ItemVM>>();
+const searchIndexCache = new WeakMap<ItemVM[], SearchIndex>();
+
+/** Shortest query word that may match through a typo; shorter words only match as written. */
+export const TYPO_MIN_LENGTH = 5;
 
 function normalizedItemText(it: ItemVM): string {
   const cached = normalizedTextCache.get(it);
   if (cached != null) return cached;
-  const normalized = buildSearchText({
-    id: it.id,
-    title: it.title,
-    oneliner: it.oneliner,
-    bodyText: it.text,
-    tags: it.tags,
-    themes: it.themes,
-    owner: it.owner,
-  });
+  const normalized = normalizeSearchText(
+    buildSearchText({
+      id: it.id,
+      title: it.title,
+      oneliner: it.oneliner,
+      bodyText: it.text,
+      tags: it.tags,
+      themes: it.themes,
+      owner: it.owner,
+    }),
+  );
   normalizedTextCache.set(it, normalized);
   return normalized;
 }
 
-function fuseForItems(items: ItemVM[]): Fuse<ItemVM> {
-  const cached = fuseCache.get(items);
+/** Every word on the board, with the items it appears in. */
+interface SearchIndex {
+  words: string[];
+  itemsByWord: Map<string, Set<string>>;
+}
+
+function searchIndexFor(items: ItemVM[]): SearchIndex {
+  const cached = searchIndexCache.get(items);
   if (cached) return cached;
-  const fuse = new Fuse(items, searchOptions);
-  fuseCache.set(items, fuse);
-  return fuse;
+  const itemsByWord = new Map<string, Set<string>>();
+  for (const it of items) {
+    for (const word of normalizedItemText(it).split(' ')) {
+      if (!word) continue;
+      let ids = itemsByWord.get(word);
+      if (!ids) itemsByWord.set(word, (ids = new Set()));
+      ids.add(it.id);
+    }
+  }
+  const index = { words: [...itemsByWord.keys()], itemsByWord };
+  searchIndexCache.set(items, index);
+  return index;
+}
+
+// Only a single substitution, insertion, deletion or adjacent transposition
+// is allowed. Compare the suffix once at the first difference, even for long words.
+function withinOneEdit(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length !== b.length) {
+    return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+  }
+  return a.slice(i + 1) === b.slice(i + 1) ||
+    (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+}
+
+/**
+ * Items holding a word that starts with `term`. Only a word the board doesn't contain at all
+ * falls back to typos, one edit away from a whole word, and reports the words it used. So
+ * "improt" finds "import", but "brand" never widens to "grand" and "ctv" never matches "ct".
+ */
+function itemsForTerm(index: SearchIndex, term: string): { ids: Set<string>; closeWords: string[] } {
+  const ids = new Set<string>();
+  const add = (word: string) => index.itemsByWord.get(word)!.forEach((id) => ids.add(id));
+  for (const word of index.words) if (word.startsWith(term)) add(word);
+  if (ids.size || term.length < TYPO_MIN_LENGTH) return { ids, closeWords: [] };
+  const closeWords = index.words.filter((word) => withinOneEdit(term, word));
+  closeWords.forEach(add);
+  return { ids, closeWords };
 }
 
 export function createSearchContext(items: ItemVM[], q: string): SearchContext {
   const query = q.trim();
-  if (!query) return { query: '', terms: [], items, ids: null };
+  if (!query) return { query: '', terms: [], phrases: [], items, ids: null };
+  const { terms, phrases } = parseSearchQuery(query);
   const normalizedQuery = normalizeSearchText(query);
   const exactIdMatches = items.filter((it) => normalizeSearchText(it.id) === normalizedQuery);
   if (exactIdMatches.length) {
     return {
       query,
-      terms: searchTerms(query),
+      terms,
+      phrases,
       items: exactIdMatches,
       ids: new Set(exactIdMatches.map((it) => it.id)),
     };
   }
 
-  const terms = searchTerms(query);
-  const termMatches = new Set(
-    terms.length
-      ? items
-          .filter((it) =>
-            terms.every((term) => normalizedItemText(it).includes(term)),
-          )
-          .map((it) => it.id)
-      : [],
-  );
-  const seen = new Set<string>();
-  const ranked = fuseForItems(items)
-    .search(query)
-    .filter((r) => r.score == null || r.score <= maxSearchScore || termMatches.has(r.item.id))
-    .map((r) => {
-      seen.add(r.item.id);
-      return r.item;
-    });
-
-  const result = [...ranked, ...items.filter((it) => termMatches.has(it.id) && !seen.has(it.id))];
-  return { query, terms, items: result, ids: new Set(result.map((it) => it.id)) };
+  // Every quoted phrase has to appear as written, and every other word has to match a word on
+  // the item from its start, or a near miss. A query with no words (only punctuation) matches nothing.
+  const index = searchIndexFor(items);
+  const closeMatches: CloseMatch[] = [];
+  const candidates = phrases.length ? items.filter((it) => phrases.every((p) => hasPhrase(normalizedItemText(it), p))) : items;
+  let ids = new Set(candidates.map((it) => it.id));
+  if (!terms.length && !phrases.length) ids.clear();
+  for (const term of terms) {
+    if (!ids.size) break;
+    const matches = itemsForTerm(index, term);
+    if (matches.closeWords.length) closeMatches.push({ term, words: matches.closeWords });
+    ids = new Set([...ids].filter((id) => matches.ids.has(id)));
+  }
+  // Items matching in their title come first, then in their summary or labels, then anywhere.
+  const forms = terms.map((term) => [term, ...(closeMatches.find((m) => m.term === term)?.words ?? [])]);
+  const hasAll = (text: string) => {
+    const normalized = normalizeSearchText(text);
+    const padded = ` ${normalized}`;
+    return (
+      phrases.every((p) => hasPhrase(normalized, p)) &&
+      forms.every((words) => words.some((word) => padded.includes(` ${word}`)))
+    );
+  };
+  const tier = (it: ItemVM) =>
+    hasAll(`${it.id} ${it.title}`) ? 0 : hasAll(`${it.oneliner} ${it.tags.join(' ')} ${it.themes.join(' ')}`) ? 1 : 2;
+  const result = items
+    .filter((it) => ids.has(it.id))
+    .map((it) => ({ it, rank: tier(it) }))
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ it }) => it);
+  return {
+    query,
+    terms,
+    phrases,
+    items: result,
+    ids: new Set(result.map((it) => it.id)),
+    closeMatches: result.length ? closeMatches : [],
+  };
 }
 
 function narrowSearchContextToItems(search: SearchContext, items: ItemVM[]): ItemVM[] {

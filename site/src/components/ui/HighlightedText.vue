@@ -1,21 +1,29 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { searchTerms } from '../../lib/filters';
+import { parseSearchQuery } from '../../lib/filters';
 
-const props = defineProps<{ text: string; query?: string }>();
+// `words` are extra whole words to mark: the ones a typo in the query matched instead.
+const props = defineProps<{ text: string; query?: string; words?: string[] }>();
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+// Marks what search matched: loose words from the start of a word, quoted phrases whole and in
+// order (across punctuation, as search normalizes it), and `words` whole.
+const pattern = computed(() => {
+  const { terms, phrases } = parseSearchQuery(props.query ?? '');
+  const sources = [
+    ...phrases.map((p) => `\\b${p.words.split(' ').join('[^a-z0-9]+')}${p.open ? '' : '\\b'}`),
+    ...terms.map((term) => `\\b${term}`),
+    ...(props.words ?? []).map((word) => `\\b${word}\\b`),
+  ].sort((a, b) => b.length - a.length);
+  return sources.length ? new RegExp(sources.join('|'), 'gi') : null;
+});
 
 const segments = computed(() => {
-  const terms = searchTerms(props.query ?? '').filter(Boolean).sort((a, b) => b.length - a.length);
-  if (!props.text || !terms.length) return [{ text: props.text, mark: false }];
-  const pattern = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi');
+  if (!props.text || !pattern.value) return [{ text: props.text, mark: false }];
   const parts: { text: string; mark: boolean }[] = [];
   let lastIndex = 0;
-  for (const match of props.text.matchAll(pattern)) {
+  for (const match of props.text.matchAll(pattern.value)) {
     const index = match.index ?? 0;
+    if (!match[0]) continue;
     if (index > lastIndex) parts.push({ text: props.text.slice(lastIndex, index), mark: false });
     parts.push({ text: match[0], mark: true });
     lastIndex = index + match[0].length;

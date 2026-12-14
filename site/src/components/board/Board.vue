@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { currentViewer } from '../../lib/share/identity';
 import { reactive, ref, computed, watch, nextTick, onMounted, onUnmounted, defineAsyncComponent } from 'vue';
 import Sortable from 'sortablejs';
 import FiltersSidebar from './FiltersSidebar.vue';
@@ -101,6 +102,7 @@ import { IS_PUBLIC } from '../../lib/audience';
 import {
   filterItems,
   createSearchContext,
+  exactSearchQuery,
   sortItems,
   groupItems,
   emptyFilters,
@@ -139,12 +141,26 @@ function refreshActivityDay() {
   if (activityDay && activityDay !== today) filters.activity = { ...filters.activity };
   activityDay = today;
 }
-onMounted(() => {
+function scheduleActivityDay() {
+  clearInterval(activityTimer);
+  if (document.hidden || filters.activity?.period !== 'relative') {
+    if (filters.activity?.period !== 'relative') activityDay = '';
+    return;
+  }
+  refreshActivityDay();
   activityTimer = setInterval(refreshActivityDay, 60000);
+}
+onMounted(() => {
+  scheduleActivityDay();
+  document.addEventListener('visibilitychange', scheduleActivityDay);
   window.addEventListener('focus', refreshActivityDay);
 });
-onUnmounted(() => { clearInterval(activityTimer); window.removeEventListener('focus', refreshActivityDay); });
-watch(() => filters.activity, refreshActivityDay);
+onUnmounted(() => {
+  clearInterval(activityTimer);
+  document.removeEventListener('visibilitychange', scheduleActivityDay);
+  window.removeEventListener('focus', refreshActivityDay);
+});
+watch(() => filters.activity, scheduleActivityDay);
 // Visible horizons are view settings, deliberately kept OUTSIDE `filters` — `canReorder`
 // (below) reads `filters` only, so keeping horizon separate means selecting/deselecting
 // horizon chips never affects whether priority-reordering is allowed.
@@ -153,7 +169,11 @@ const horizons = ref<string[]>([...DEFAULT_HORIZONS]);
 function toggleHorizon(h: string) {
   horizons.value = horizons.value.includes(h) ? horizons.value.filter((x) => x !== h) : [...horizons.value, h];
 }
-const activeChips = computed(() => activeFilterChips(filters).filter(chip => chip.kind !== 'product'));
+const activeChips = computed(() => {
+  const chips = activeFilterChips(filters).filter((chip) => chip.kind !== 'product');
+  // The search input already provides a clear button.
+  return chips.length === 1 && chips[0]?.kind === 'q' ? [] : chips;
+});
 const customHorizons = computed(() => horizons.value.length !== DEFAULT_HORIZONS.length || !DEFAULT_HORIZONS.every(h => horizons.value.includes(h)));
 const toolbarFilterCount = computed(() => activeFilterCount({ ...filters, product: null }));
 function clearAdditionalFilters() {
@@ -416,7 +436,8 @@ async function pollLiveVersion(epoch: number) {
     liveVersionFailures = deployed === null ? Math.min(liveVersionFailures + 1, 3) : 0;
   }
   const elapsed = Date.now() - deployPollStartedAt;
-  const healthyDelay = elapsed < 20000 ? LIVE_VERSION_FAST_POLL_MS : elapsed < 60000 ? 1000 : 3000;
+  const healthyDelay = elapsed < 8000 ? LIVE_VERSION_FAST_POLL_MS :
+    elapsed < 24000 ? 1000 : elapsed < 60000 ? 2000 : elapsed < 120000 ? 5000 : 15000;
   const delay = document.hidden || navigator.onLine === false ? 30000
     : liveVersionFailures ? Math.min(LIVE_VERSION_POLL_MS * 2 ** liveVersionFailures, 30000) : healthyDelay;
   liveVersionTimer = setTimeout(() => void pollLiveVersion(epoch), delay);
@@ -1422,6 +1443,19 @@ const viewHorizonOptions = computed(() =>
 );
 
 const searchContext = computed(() => createSearchContext(itemsForBoard.value, filters.q));
+// A word the board doesn't contain matches its near misses; say which, so a typo match never looks random.
+const displayQuery = computed(() => {
+  const q = filters.q.trim();
+  return /["“”]/.test(q) ? q : `“${q}”`;
+});
+const closeMatchText = computed(() =>
+  (searchContext.value.closeMatches ?? [])
+    .map(({ term, words }) => `showing “${words.slice(0, 3).join('”, “')}” for “${term}”`)
+    .join(' · '),
+);
+const closeMatchWords = computed(() => (searchContext.value.closeMatches ?? []).flatMap((m) => m.words));
+// The way out of a typo match: the same query with those words quoted, so they match only as written.
+const exactQuery = computed(() => (closeMatchText.value ? exactSearchQuery(searchContext.value) : ''));
 const shown = computed(() => sortItems(filterItems(itemsForBoard.value, filters, searchContext.value), sort.value));
 
 const availableOwners = computed(() =>
@@ -1458,6 +1492,20 @@ const hiddenLaneMatches = computed(() => {
     }))
     .filter((match) => match.count > 0);
 });
+function revealMatches() {
+  horizons.value = [...horizons.value, ...hiddenLaneMatches.value.map(({ key }) => key)];
+}
+const otherProductsCount = computed(() => {
+  if (!filters.product || !filters.q.trim() || shown.value.length) return 0;
+  return filterItems(itemsForBoard.value, { ...filters, product: null }, searchContext.value).filter(
+    (item) => horizons.value.includes(item.horizon),
+  ).length;
+});
+function editSearch() {
+  const input = searchWrap.value?.querySelector('input');
+  input?.focus();
+  input?.select();
+}
 const canonicalLanes = computed(() => {
   if (filters.group === 'product') {
     const g = groupItems(focused.value, PRODUCTS, (i) => i.product);
@@ -2067,7 +2115,7 @@ onMounted(async () => {
   const cd = getCanvasdrop();
   if (cd) {
     try {
-      shareAuthor.value = await cd.me();
+      shareAuthor.value = await currentViewer(cd);
       canShare.value = true;
     } catch {
       shareAuthor.value = null;
@@ -2580,10 +2628,23 @@ const editActionBtn =
             v-if="filters.q.trim() && !present"
             class="text-single-sm-medium text-text-subtle-default -mt-2 mb-3 flex flex-wrap items-center gap-x-2 gap-y-1"
             data-test="search-results-line"
+            aria-live="polite"
+            aria-atomic="true"
+            style="overflow-wrap: anywhere"
           >
             <span
-              >{{ focused.length }} {{ focused.length === 1 ? 'result' : 'results' }} for “{{ filters.q.trim() }}”</span
+              >{{ focused.length }} {{ focused.length === 1 ? 'result' : 'results' }}{{ hiddenLaneMatches.length ? ' in view' : '' }} for {{ displayQuery }}</span
             >
+            <span v-if="closeMatchText" data-test="search-close-matches">· {{ closeMatchText }}</span>
+            <button
+              v-if="exactQuery"
+              type="button"
+              class="text-text-link-default min-h-8 rounded-lg px-1 hover:underline"
+              data-test="search-exactly"
+              @click="filters.q = exactQuery"
+            >
+              Search exactly for {{ exactQuery }}
+            </button>
             <button
               v-for="match in hiddenLaneMatches"
               :key="match.key"
@@ -2642,36 +2703,50 @@ const editActionBtn =
           <!-- Empty -->
           <div
             v-else-if="!focused.length"
-            class="roadmap-panel text-single-base-medium text-text-subtle-default rounded-2xl border border-dashed px-6 py-14 text-center"
+            class="roadmap-panel text-single-base-medium text-text-subtle-default rounded-2xl border border-dashed px-5 py-9 text-center"
           >
-            <BrandMark class="mx-auto mb-4 size-12 opacity-90" />
+            <BrandMark v-if="!itemsForBoard.length" class="mx-auto mb-4 size-12 opacity-90" />
             <p class="font-display roadmap-title text-[1.35rem] leading-tight">
               {{
                 !itemsForBoard.length
                   ? 'No roadmap items yet'
-                  : horizons.length === 0
-                    ? 'No horizons selected'
-                    : 'No matching roadmap items'
+                  : hiddenLaneMatches.length
+                    ? 'Matches in hidden horizons'
+                    : otherProductsCount
+                      ? 'Matches in other products'
+                      : horizons.length === 0
+                        ? 'No horizons selected'
+                        : 'No matching roadmap items'
               }}
             </p>
             <p class="mx-auto mt-1 max-w-sm text-sm leading-relaxed">
-              {{
-                !itemsForBoard.length
-                  ? IS_PUBLIC
-                    ? 'There are no public roadmap items to show yet.'
-                    : 'Items will appear here when they are added to the roadmap.'
-                  : horizons.length === 0
-                    ? 'Choose horizons in View, or reset to Now, Next and Later.'
-                    : 'Try a different search, filter, or horizon.'
-              }}
+              <template v-if="!itemsForBoard.length">
+                {{ IS_PUBLIC ? 'There are no public roadmap items to show yet.' : 'Items will appear here when they are added to the roadmap.' }}
+              </template>
+              <template v-else-if="hiddenLaneMatches.length">
+                {{ shown.length }} {{ shown.length === 1 ? 'result is' : 'results are' }} outside your view. Keep your search and expand the view.
+              </template>
+              <template v-else-if="otherProductsCount">
+                {{ otherProductsCount }} {{ otherProductsCount === 1 ? 'item matches' : 'items match' }} if you include all products.
+              </template>
+              <template v-else-if="!horizons.length">Choose horizons in View, or reset to Now, Next and Later.</template>
+              <template v-else-if="filters.q.trim()">Try fewer words or check the spelling.</template>
+              <template v-else>Try a different filter or horizon.</template>
             </p>
-            <button
-              v-if="itemsForBoard.length && (toolbarFilterCount || horizons.length === 0)"
-              class="text-text-link-default mt-3 hover:underline"
-              @click="horizons.length === 0 ? resetHorizons() : clearAdditionalFilters()"
-            >
-              {{ horizons.length === 0 ? 'Reset horizons' : 'Clear all filters' }}
-            </button>
+            <div v-if="itemsForBoard.length && !present && (toolbarFilterCount || !horizons.length)" class="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+              <button v-if="hiddenLaneMatches.length" class="roadmap-action min-h-10 rounded-lg border px-4" type="button" data-test="reveal-matches" @click="revealMatches">
+                Show all matches
+              </button>
+              <button v-else-if="otherProductsCount" class="roadmap-action min-h-10 rounded-lg border px-4" type="button" data-test="search-all-products" @click="filters.product = null">
+                Search all products
+              </button>
+              <button v-else-if="filters.q.trim() && horizons.length" class="roadmap-action min-h-10 rounded-lg border px-4" type="button" data-test="edit-search" @click="editSearch">
+                Edit search
+              </button>
+              <button v-if="!horizons.length || !activeChips.length" type="button" class="text-text-link-default min-h-10 hover:underline" @click="!horizons.length ? resetHorizons() : clearAdditionalFilters()">
+                {{ !horizons.length ? 'Reset horizons' : 'Clear all filters' }}
+              </button>
+            </div>
             <div v-if="canEdit && editMode" class="mt-4">
               <button
                 type="button"
@@ -2726,6 +2801,7 @@ const editActionBtn =
                     :draggable="canEdit && editMode && (canReorder || filters.group === 'horizon')"
                     :pending="canEdit && editMode ? (it as any).pending : undefined"
                     :highlight-query="filters.q"
+                    :highlight-words="closeMatchWords"
                     @select="select"
                     @filter="token => { if (!filters.tags.includes(token)) filters.tags = [...filters.tags, token]; }"
                     @discard="editStore.revertItem($event)"
