@@ -178,7 +178,7 @@ func TestAssetContentProductionFetchColdStartAndTokenFailure(t *testing.T) {
 			g := testGitHub(t, func(w http.ResponseWriter, r *http.Request) {
 				tokenRequests++
 				if !tokenOK {
-					http.Error(w, "unavailable", 503)
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
 					return
 				}
 				w.WriteHeader(201)

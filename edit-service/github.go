@@ -111,11 +111,6 @@ func (g *GitHub) installationToken(ctx context.Context) (string, error) {
 	return g.instTok, nil
 }
 
-// helper for building api URLs
-func ghURL(path string) string {
-	return "https://api.github.com" + strings.TrimPrefix(path, "https://api.github.com")
-}
-
 func (g *GitHub) exchangeCode(ctx context.Context, code string) (string, error) {
 	form := "client_id=" + g.cfg.ClientID + "&client_secret=" + g.cfg.ClientSecret + "&code=" + code
 	req, _ := http.NewRequestWithContext(ctx, "POST", "https://github.com/login/oauth/access_token", strings.NewReader(form))
@@ -144,30 +139,6 @@ func (g *GitHub) apiGet(ctx context.Context, tok, path string, out any) (int, er
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	res, err := g.httpc.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer res.Body.Close()
-	if out != nil && res.StatusCode/100 == 2 {
-		json.NewDecoder(res.Body).Decode(out)
-	}
-	return res.StatusCode, nil
-}
-
-func (g *GitHub) apiPost(ctx context.Context, tok, method, path string, body, out any) (int, error) {
-	var rdr *strings.Reader
-	if body != nil {
-		b, _ := json.Marshal(body)
-		rdr = strings.NewReader(string(b))
-	} else {
-		rdr = strings.NewReader("")
-	}
-	req, _ := http.NewRequestWithContext(ctx, method, "https://api.github.com"+path, rdr)
-	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Content-Type", "application/json")
 	res, err := g.httpc.Do(req)
 	if err != nil {
 		return 0, err
@@ -231,56 +202,6 @@ func (g *GitHub) listCommits(ctx context.Context, path string, perPage int) ([]A
 		out = append(out, ActivityCommit{SHA: c.SHA, HTMLURL: c.HTMLURL, Message: c.Commit.Message, Date: date})
 	}
 	return out, nil
-}
-
-// treeEntries builds git-tree entries: writes carry `content` and NO `sha`;
-// deletes carry an explicit `sha:null` and NO `content`.
-func treeEntries(write []RepoFile, del []string) []map[string]any {
-	entries := []map[string]any{}
-	for _, f := range write {
-		entries = append(entries, map[string]any{"path": f.Path, "mode": "100644", "type": "blob", "content": f.Content})
-	}
-	for _, p := range del {
-		entries = append(entries, map[string]any{"path": p, "mode": "100644", "type": "blob", "sha": nil})
-	}
-	return entries
-}
-
-// commitFiles applies writes+deletes as one commit on main via the tree API.
-func (g *GitHub) commitFiles(ctx context.Context, msg, authorLogin string, write []RepoFile, del []string) (string, error) {
-	tok, err := g.installationToken(ctx)
-	if err != nil {
-		return "", err
-	}
-	repo := "/repos/" + g.cfg.Repo
-	var ref struct {
-		Object struct{ SHA string } `json:"object"`
-	}
-	if code, err := g.apiGet(ctx, tok, repo+"/git/ref/heads/main", &ref); err != nil || code != 200 {
-		return "", fmt.Errorf("get ref: HTTP %d %v", code, err)
-	}
-	var head struct {
-		Tree struct{ SHA string } `json:"tree"`
-	}
-	if code, err := g.apiGet(ctx, tok, repo+"/git/commits/"+ref.Object.SHA, &head); err != nil || code != 200 {
-		return "", fmt.Errorf("get head commit: HTTP %d", code)
-	}
-	entries := treeEntries(write, del)
-	var newTree struct{ SHA string }
-	if code, err := g.apiPost(ctx, tok, "POST", repo+"/git/trees",
-		map[string]any{"base_tree": head.Tree.SHA, "tree": entries}, &newTree); err != nil || code != 201 {
-		return "", fmt.Errorf("create tree: HTTP %d %v", code, err)
-	}
-	var commit struct{ SHA string }
-	if code, err := g.apiPost(ctx, tok, "POST", repo+"/git/commits", map[string]any{
-		"message": msg, "tree": newTree.SHA, "parents": []string{ref.Object.SHA},
-	}, &commit); err != nil || code != 201 {
-		return "", fmt.Errorf("create commit: HTTP %d %v", code, err)
-	}
-	if code, err := g.apiPost(ctx, tok, "PATCH", repo+"/git/refs/heads/main", map[string]any{"sha": commit.SHA}, nil); err != nil || code != 200 {
-		return "", fmt.Errorf("update ref: HTTP %d %v", code, err)
-	}
-	return commit.SHA, nil
 }
 
 // collaboratorCanPush re-checks login's CURRENT push access via the GitHub

@@ -35,6 +35,6 @@ export function renderMarkdown(md: string): string {
   // reach a reader since the editor only mounts after client-side hydration).
   if (!purify) return md.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return purify.sanitize(renderRichMarkdown(md, import.meta.env.BASE_URL, resourcePreviewURLs.value, true), {
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|blob):|[#/]|\.\.?\/|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|blob):|[^:/?#]*(?:[/?#]|$))/i,
   });
 }

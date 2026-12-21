@@ -56,3 +56,48 @@ func TestSyncEmptyChangesetReportsNoChangesWithoutTouchingGitHub(t *testing.T) {
 		t.Fatalf("expected empty sha in response, got %s", body)
 	}
 }
+
+func TestPrivateResponseDefaults(t *testing.T) {
+	s := testServer()
+	s.routes()
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/api/capabilities", http.StatusOK}, {"/api/sync", http.StatusUnauthorized}, {"/auth/login", http.StatusFound}, {"/unknown", http.StatusNotFound},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			method := "GET"
+			if tc.path == "/api/sync" {
+				method = "POST"
+			}
+			for _, origin := range []string{"https://other.example", s.cfg.AllowedOrigin} {
+				r := httptest.NewRequest(method, tc.path, nil)
+				r.Header.Set("Origin", origin)
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, r)
+				if w.Code != tc.status {
+					t.Fatalf("got status %d, want %d", w.Code, tc.status)
+				}
+				wantOrigin := ""
+				if origin == s.cfg.AllowedOrigin {
+					wantOrigin = origin
+				}
+				cache := "private, no-store"
+				if tc.path == "/api/capabilities" {
+					cache = "no-store"
+				}
+				for key, want := range map[string]string{
+					"Cache-Control":               cache,
+					"Referrer-Policy":             "no-referrer",
+					"X-Content-Type-Options":      "nosniff",
+					"Access-Control-Allow-Origin": wantOrigin,
+				} {
+					if got := w.Header().Get(key); got != want {
+						t.Errorf("%s = %q, want %q", key, got, want)
+					}
+				}
+			}
+		})
+	}
+}

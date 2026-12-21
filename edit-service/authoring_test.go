@@ -335,3 +335,36 @@ func TestPublishedStagingDoesNotExhaustUploadQuota(t *testing.T) {
 		t.Fatal("published staging was not collected")
 	}
 }
+
+func TestPrivateGitEnvironment(t *testing.T) {
+	for _, name := range []string{"CANVAS_DROP_TOKEN", "SESSION_SECRET", "GITHUB_WEBHOOK_SECRET", "GITHUB_CLIENT_SECRET"} {
+		t.Setenv(name, "private-test-value")
+	}
+	g := &GitHub{}
+	if strings.Contains(strings.Join(g.gitEnv(""), "\n"), "private-test-value") {
+		t.Fatal("Git inherited service credentials")
+	}
+}
+
+func TestUploadMetadataMatchesDirectory(t *testing.T) {
+	c := Config{StateDir: t.TempDir()}
+	id := "upl_sample001"
+	u := Upload{ID: "upl_sample002", Login: "alice", ExpiresAt: time.Now().Add(time.Hour)}
+	if err := writeJSONAtomic(filepath.Join(uploadDir(c, id), "upload.json"), u); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadUpload(c, id, "alice"); !os.IsNotExist(err) {
+		t.Fatal("accepted metadata belonging to another upload")
+	}
+}
+
+func TestGitCredentialScope(t *testing.T) {
+	g := &GitHub{}
+	for _, cmd := range []string{"clone", "fetch", "push", "add", "log", "status", "worktree", "commit", "diff", "rev-parse", "remote"} {
+		env := strings.Join(g.gitCommandEnv("test-token", []string{cmd}), "\n")
+		want := cmd == "clone" || cmd == "push" || cmd == "fetch"
+		if strings.Contains(env, "Authorization: Basic ") != want {
+			t.Errorf("unexpected Git authentication for %s", cmd)
+		}
+	}
+}

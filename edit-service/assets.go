@@ -78,15 +78,36 @@ type AssetChanges struct {
 }
 
 func uploadDir(c Config, id string) string { return filepath.Join(c.StateDir, "uploads", id) }
+
+// Open the per-upload directory under a fixed storage root. Both metadata
+// and original bytes must come from that same approved directory tree.
+func readUploadFile(c Config, id, name string) ([]byte, error) {
+	if !safeStateID(id) || !strings.HasPrefix(id, "upl_") {
+		return nil, os.ErrNotExist
+	}
+	root, err := os.OpenRoot(filepath.Join(c.StateDir, "uploads"))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	folder, err := root.OpenRoot(id)
+	if err != nil {
+		return nil, err
+	}
+	defer folder.Close()
+	return folder.ReadFile(name)
+}
+
 func loadUpload(c Config, id, login string) (Upload, error) {
 	var u Upload
-	if !safeStateID(id) {
-		return u, fmt.Errorf("invalid upload")
-	}
-	if err := readJSON(filepath.Join(uploadDir(c, id), "upload.json"), &u); err != nil {
+	data, err := readUploadFile(c, id, "upload.json")
+	if err != nil {
 		return u, err
 	}
-	if u.Login != login {
+	if err = json.Unmarshal(data, &u); err != nil {
+		return Upload{}, err
+	}
+	if u.ID != id || u.Login != login {
 		return Upload{}, os.ErrNotExist
 	}
 	if time.Now().After(u.ExpiresAt) {
@@ -268,7 +289,7 @@ func serveAsset(w http.ResponseWriter, r *http.Request, file AssetFile, data []b
 func (s *Server) handleUploadContent(w http.ResponseWriter, r *http.Request) {
 	w = privateAssetResponse(w)
 	if u, ok := s.authorizedUpload(w, r); ok {
-		data, err := os.ReadFile(filepath.Join(uploadDir(s.cfg, u.ID), "bytes"))
+		data, err := readUploadFile(s.cfg, u.ID, "bytes")
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -507,7 +528,7 @@ func (s *Server) handleAssets(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAssetContent(w http.ResponseWriter, r *http.Request) {
 	w = privateAssetResponse(w)
 	if s.session(r) == "" {
-		http.Error(w, "unauthorized", 401)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	requested := r.URL.Query().Get("path")
@@ -601,7 +622,7 @@ func (g *GitHub) applyAssets(root string, changes AssetChanges, login string) er
 		if total > maxPublishBytes {
 			return fmt.Errorf("publish up to 100 MiB of files at a time")
 		}
-		data, err := os.ReadFile(filepath.Join(uploadDir(g.cfg, u.ID), "bytes"))
+		data, err := readUploadFile(g.cfg, u.ID, "bytes")
 		if err != nil {
 			return err
 		}

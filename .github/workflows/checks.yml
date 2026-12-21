@@ -61,7 +61,7 @@ jobs:
           key: history-${{ runner.os }}-${{ hashFiles('site/scripts/build-item-history.mjs', 'site/src/lib/itemHistory.server.ts') }}-${{ github.sha }}
           restore-keys: history-${{ runner.os }}-${{ hashFiles('site/scripts/build-item-history.mjs', 'site/src/lib/itemHistory.server.ts') }}-
       - run: npm --prefix site audit --audit-level=moderate
-      - run: node --test tooling/ci/*.test.mjs site/scripts/build-item-history.test.mjs site/scripts/content-cache.test.mjs site/scripts/check-item-history.test.mjs
+      - run: node --test tooling/ci/*.test.mjs site/scripts/build-item-history.test.mjs site/scripts/content-cache.test.mjs site/scripts/check-item-history.test.mjs site/scripts/check-demo.test.mjs
       - run: python3 tooling/validate_items.py
         if: steps.changes.outputs.build_required != 'false'
       - run: npm --prefix site run build
@@ -89,10 +89,20 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: edit-service/go.mod
-          cache-dependency-path: edit-service/go.sum
+          cache-dependency-path: edit-service/go.mod
       - name: Check editing service
         working-directory: edit-service
-        run: go test -race ./... && go vet ./...
+        run: |
+          test -z "$(gofmt -l .)"
+          go test -race ./...
+          go vet ./...
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          staticcheck ./...
+      - name: Record separate editor rollout
+        if: github.event_name == 'push'
+        run: |
+          echo "::notice::When editing service code or its embedded product list changes, deploy it separately and compare /api/capabilities with $GITHUB_SHA."
+          echo "For editor changes in $GITHUB_SHA, verify the running binary, version and health after the website release." >> "$GITHUB_STEP_SUMMARY"
 
   security:
     runs-on: ubuntu-latest
@@ -103,7 +113,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: edit-service/go.mod
-          cache-dependency-path: edit-service/go.sum
+          cache-dependency-path: edit-service/go.mod
       - name: Scan Git history for secrets, including content-only changes
         run: |
           go install github.com/zricethezav/gitleaks/v8@v8.30.1

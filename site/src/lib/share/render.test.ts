@@ -188,8 +188,10 @@ describe('renderShareHtml', () => {
 
   it('ships valid interaction code and keeps long-section controls outside the faded body', () => {
     const long = renderShareHtml(ctx, [{ ...item, sections: [{ heading: 'Why it matters', text: 'Reason '.repeat(100) }] }]);
-    const scripts = [...long.matchAll(/<script(?: [^>]*)?>([\s\S]*?)<\/script>/g)];
-    expect(() => new Function(scripts.at(-1)![1])).not.toThrow();
+    const doc = new DOMParser().parseFromString(long, 'text/html');
+    const script = Array.from(doc.querySelectorAll('script')).at(-1)?.textContent;
+    expect(script).toBeTruthy();
+    expect(() => new Function(script!)).not.toThrow();
     expect(long).toContain('detail-section-body-collapsed');
     expect(long).toContain("wrap.append(body);");
     expect(long).toContain("wrap.append(toggle);");

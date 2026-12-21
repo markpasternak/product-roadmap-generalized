@@ -16,7 +16,7 @@ Use GitHub's **Report a vulnerability** action in this repository's Security tab
 
 ## Maintenance
 
-The maintained branch is `main`. CI scans Git history with Gitleaks. Two exact historical CSS-string false positives are documented in `.gitleaksignore`; no paths or credential families are broadly excluded. Dependency update proposals are tracked with Dependabot.
+The maintained branch is `main`. CI scans Git history with Gitleaks. Two exact historical CSS-string false positives are documented in `.gitleaksignore`; no paths or credential families are broadly excluded. Dependabot tracks updates. CI runs Staticcheck on the editor and tests the demo isolation check against source and built files. Daily npm and Go advisory checks run independently of releases. The editor binary has a separate rollout after changes to its code or product list.
 
 The public-release review covers committed files and history, workflow logs, configuration and fictional content. It is not a guarantee that the application has no vulnerabilities. Re-run dependency audits and tests before deploying. The September 2026 release upgrades Astro, Vite, Vitest, Zod and the DOM test environment; its full npm dependency audit reported zero known vulnerabilities. Do not expose development or preview servers as production services.
 
