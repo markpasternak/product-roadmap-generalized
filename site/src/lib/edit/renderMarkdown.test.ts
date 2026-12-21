@@ -26,6 +26,13 @@ describe('renderMarkdown', () => {
     expect(html).toContain('resource-link-thumbnail');
     expect(html).toContain('href="/assets/ast_one/rev_one/image.png"');
   });
+  it('preserves local links and strips unrecognized URI schemes', () => {
+    const html = renderMarkdown('[docs](../guide) [mail](mailto:user@example.org) [other](sample2:example)');
+    expect(html).toContain('href="../guide"');
+    expect(html).toContain('href="mailto:user@example.org"');
+    expect(html).not.toContain('href="sample2:');
+  });
+
   it('renders bold text', () => {
     expect(renderMarkdown('**bold**')).toContain('<strong>bold</strong>');
   });

@@ -24,3 +24,21 @@ test('checks an explicit immutable checkout including text attachments', async t
     await rm(path);
   }
 });
+
+test('restricts initiative references in documents and compiled demo output', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'roadmap-demo-refs-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = () => spawnSync(process.execPath, [join(import.meta.dirname, 'check-demo.mjs'), root], { encoding: 'utf8' });
+  for (const [dir, name] of [['content', 'notes.tsv'], ['site/dist', 'index.html']]) {
+    await mkdir(join(root, dir), { recursive: true });
+    const path = join(root, dir, name);
+    await writeFile(path, 'MUSIC-001 TALK-002 ADS-003 PLATFORM-004 ARTISTS-005 SHA-256');
+    assert.equal(run().status, 0);
+    await writeFile(path, 'OTHER-123');
+    const invalid = run();
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /Unexpected non-demo initiative reference/);
+    assert.doesNotMatch(invalid.stderr, /OTHER-123/);
+    await rm(path);
+  }
+});

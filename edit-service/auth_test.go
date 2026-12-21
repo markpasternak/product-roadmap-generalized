@@ -41,3 +41,18 @@ func TestCallbackRejectsBadState(t *testing.T) {
 		t.Fatalf("want 400 on missing/mismatched state, got %d", rec.Code)
 	}
 }
+
+func TestCallbackClearsCookieWithOriginalPolicy(t *testing.T) {
+	s := testServer()
+	s.gh = testGitHub(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+	req := httptest.NewRequest("GET", "/auth/callback?code=example&state=unit", nil)
+	req.AddCookie(&http.Cookie{Name: "rme_oauth_state", Value: "unit", Secure: true, HttpOnly: true})
+	rec := httptest.NewRecorder()
+	s.handleCallback(rec, req)
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == "rme_oauth_state" && cookie.Path == "/auth" && cookie.MaxAge < 0 && cookie.Secure && cookie.HttpOnly && cookie.SameSite == http.SameSiteLaxMode {
+			return
+		}
+	}
+	t.Fatal("missing protected state cookie removal")
+}

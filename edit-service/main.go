@@ -29,7 +29,12 @@ func runServer(cfg Config) error {
 	defer srv.gh.localBuild.close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	httpServer := &http.Server{Addr: cfg.ListenAddr, Handler: srv}
+	httpServer := &http.Server{
+		Addr: cfg.ListenAddr, Handler: srv,
+		// Bound header reads and unused connections without timing out large uploads.
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
+	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpServer.ListenAndServe() }()
 	log.Printf("listening on %s", cfg.ListenAddr)

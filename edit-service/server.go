@@ -69,6 +69,11 @@ func (s *Server) routes() {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Do not retain account, session or publication responses. Asset handlers
+	// opt in to private revalidation only after checking access to the file.
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	addVary(w.Header(), "Origin")
 	if r.Header.Get("Origin") == s.cfg.AllowedOrigin {
 		w.Header().Set("Access-Control-Allow-Origin", s.cfg.AllowedOrigin)
@@ -105,8 +110,8 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid oauth state", http.StatusBadRequest)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "rme_oauth_state", Path: "/auth", MaxAge: -1}) // clear one-time state
-	dest := s.cfg.AllowedOrigin                                                         // token is only ever delivered to the single allowed origin
+	http.SetCookie(w, &http.Cookie{Name: "rme_oauth_state", Path: "/auth", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}) // clear one-time state
+	dest := s.cfg.AllowedOrigin                                                                                                                       // token is only ever delivered to the single allowed origin
 	tok, err := s.gh.exchangeCode(r.Context(), r.URL.Query().Get("code"))
 	if err != nil {
 		http.Error(w, "oauth failed", http.StatusBadRequest)
@@ -321,9 +326,9 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	// not the sole source of truth for what gets pushed.
 	current, err := s.gh.listItems(r.Context())
 	if err != nil {
-		log.Printf("/api/sync: list items failed: %v", err)
+		log.Print("/api/sync: item lookup failed")
 		w.WriteHeader(http.StatusBadGateway)
-		json.NewEncoder(w).Encode(map[string]any{"ok": false, "errors": []string{err.Error()}})
+		json.NewEncoder(w).Encode(map[string]any{"ok": false, "errors": []string{"Could not confirm the Git update. Check your changes before retrying."}})
 		return
 	}
 	_, _, changedIDs, deletedIDs, conflicts, skippedReorders, errs := buildFiles(cs, current)
@@ -354,9 +359,9 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("/api/sync: sync failed: %v", err)
+		log.Print("/api/sync: Git update failed")
 		w.WriteHeader(http.StatusBadGateway)
-		json.NewEncoder(w).Encode(map[string]any{"ok": false, "errors": []string{err.Error()}})
+		json.NewEncoder(w).Encode(map[string]any{"ok": false, "errors": []string{"Could not confirm the Git update. Check your changes before retrying."}})
 		return
 	}
 	s.syncResponse(w, login, cs.RequestID, syncCacheResult{SHA: out.SHA, SkippedReorders: out.SkippedReorders}, true)

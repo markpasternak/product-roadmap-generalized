@@ -78,11 +78,11 @@ func (g *GitHub) worktreeRoot() string {
 }
 
 func (g *GitHub) gitEnv(token string) []string {
+	// Keep service credentials out of Git and its child processes.
 	var env []string
-	for _, value := range os.Environ() {
-		// The optional Canvas credential is never needed by Git or its hooks.
-		if !strings.HasPrefix(value, "CANVAS_DROP_TOKEN=") {
-			env = append(env, value)
+	for _, key := range []string{"PATH", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_DIR", "SSL_CERT_FILE", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
 		}
 	}
 	env = append(env,
@@ -105,12 +105,13 @@ func (g *GitHub) runGit(ctx context.Context, token, dir string, args ...string) 
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	cmd.Env = g.gitEnv(token)
+	cmd.Env = g.gitCommandEnv(token, args)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
-		return out.Bytes(), fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, out.String())
+		// Only internal callers inspect output (for example to detect push races).
+		return out.Bytes(), fmt.Errorf("git operation failed: %w", err)
 	}
 	return out.Bytes(), nil
 }
@@ -510,13 +511,7 @@ func (g *GitHub) applyCommitPush(ctx context.Context, token, wt string, cs Chang
 			return syncOutcome{}, nil, nil, err
 		}
 	}
-	ident := cleanGitIdent(login)
-	author := fmt.Sprintf("%s <%s@users.noreply.github.com>", ident, ident)
-	if _, err := g.runGit(ctx, token, wt,
-		"-c", "user.name=Product Roadmap Editor",
-		"-c", "user.email=roadmap-editor@users.noreply.github.com",
-		"commit", "--author", author, "-m", msg,
-	); err != nil {
+	if err := g.commitStaged(ctx, wt, login, msg); err != nil {
 		return syncOutcome{}, nil, nil, err
 	}
 	shaOut, err := g.runGit(ctx, token, wt, "rev-parse", "HEAD")
@@ -550,4 +545,29 @@ func (g *GitHub) applyCommitPush(ctx context.Context, token, wt string, cs Chang
 		out.Items = apiItems(changed)
 	}
 	return out, nil, nil, nil
+}
+
+// Commit local changes with a fixed argument list and no installation token.
+// Authorship stays separate from the editor identity. Supply the message via stdin.
+func (g *GitHub) commitStaged(ctx context.Context, wt, login, message string) error {
+	ident := cleanGitIdent(login)
+	cmd := exec.CommandContext(ctx, "git", "-c", "user.name=Product Roadmap Editor", "-c", "user.email=roadmap-editor@users.noreply.github.com", "commit", "--file=-")
+	cmd.Dir = wt
+	cmd.Env = append(g.gitEnv(""), "GIT_AUTHOR_NAME="+ident, "GIT_AUTHOR_EMAIL="+ident+"@users.noreply.github.com")
+	cmd.Stdin = strings.NewReader(message)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("git commit failed: %w", err)
+	}
+	return nil
+}
+
+// Only remote operations need the installation credential.
+func (g *GitHub) gitCommandEnv(token string, args []string) []string {
+	if len(args) > 0 {
+		switch args[0] {
+		case "clone", "fetch", "push":
+			return g.gitEnv(token)
+		}
+	}
+	return g.gitEnv("")
 }

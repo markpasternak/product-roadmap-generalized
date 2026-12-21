@@ -580,13 +580,13 @@ func TestLocalBuildDependencyCacheDoesNotModifySource(t *testing.T) {
 }
 
 func TestLocalBuildPreservesHistoryCache(t *testing.T) {
-	g, head := buildFixture(t)
+	g, _ := buildFixture(t)
 	if err := writeConfined(g.repoRoot(), "site/scripts/build-item-history.mjs", []byte("trusted history builder")); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, g.repoRoot(), "add", "site/scripts/build-item-history.mjs")
 	gitTest(t, g.repoRoot(), "commit", "-m", "history builder")
-	head = gitTest(t, g.repoRoot(), "rev-parse", "HEAD")
+	head := gitTest(t, g.repoRoot(), "rev-parse", "HEAD")
 	g.cfg.LocalBuild.BaseSHA = head
 	for attempt := range 2 {
 		err := g.prepareBuild(context.Background(), func(context.Context) (string, error) { return head, nil }, func(_ context.Context, root string, _ []string) error {

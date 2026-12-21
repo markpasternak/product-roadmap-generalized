@@ -18,7 +18,7 @@ test('check build starts independently and retains audits and CI regression test
   assert.equal(classifier.env.GH_TOKEN, '${{ github.token }}');
   for (const command of [
     'npm --prefix site audit --audit-level=moderate',
-    'node --test tooling/ci/*.test.mjs site/scripts/build-item-history.test.mjs site/scripts/content-cache.test.mjs site/scripts/check-item-history.test.mjs',
+    'node --test tooling/ci/*.test.mjs site/scripts/build-item-history.test.mjs site/scripts/content-cache.test.mjs site/scripts/check-item-history.test.mjs site/scripts/check-demo.test.mjs',
   ]) {
     assert.ok(build.steps.some((step) => step.run === command && !step.if));
   }
@@ -91,4 +91,17 @@ test('aggregate verdict still requires the build and generalized security remain
     assert.ok(gate);
     assert.equal(gate.if, undefined);
   }
+});
+
+test('security checks are redacted, mandatory and cover new advisories without installing frontend code', () => {
+  const history = checks.jobs.history ? 'history' : 'security';
+  assert.ok(checks.jobs.check.needs.includes(history));
+  assert.ok(checks.jobs[history].steps.some(step => step.run?.includes('gitleaks git . --redact=100')));
+  assert.ok(checks.jobs.go.steps.some(step => step.run?.includes('staticcheck ./...')));
+  const scheduled = workflow('security-audit');
+  assert.ok(scheduled.on.schedule?.length && 'workflow_dispatch' in scheduled.on);
+  assert.deepEqual(scheduled.permissions, { contents: 'read' });
+  assert.ok(scheduled.jobs.editor.steps.some(step => step.run?.includes('CGO_ENABLED=0 govulncheck ./...')));
+  assert.ok(scheduled.jobs.audit.steps.some(step => step.run === 'npm --prefix site audit --audit-level=moderate'));
+  assert.ok(!scheduled.jobs.audit.steps.some(step => step.uses === './.github/actions/setup-site'));
 });

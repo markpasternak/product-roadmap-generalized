@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -345,24 +344,6 @@ func TestCommitMessage_NoChangedOrDeleted_OmitsLines(t *testing.T) {
 	msg := commitMessage(0, 0, 0, 0, "octocat", nil, nil)
 	if strings.Contains(msg, "Changed:") || strings.Contains(msg, "Deleted:") {
 		t.Fatalf("expected no Changed/Deleted lines when nothing changed, got: %s", msg)
-	}
-}
-
-func TestTreeEntries(t *testing.T) {
-	e := treeEntries([]RepoFile{{Path: "a.md", Content: "hi"}}, []string{"b.md"})
-	w, _ := json.Marshal(e[0])
-	if strings.Contains(string(w), "sha") {
-		t.Fatalf("write entry must not carry sha: %s", w)
-	}
-	if !strings.Contains(string(w), `"content":"hi"`) {
-		t.Fatalf("write entry must carry content: %s", w)
-	}
-	d, _ := json.Marshal(e[1])
-	if !strings.Contains(string(d), `"sha":null`) {
-		t.Fatalf("delete entry must carry sha:null: %s", d)
-	}
-	if strings.Contains(string(d), "content") {
-		t.Fatalf("delete entry must not carry content: %s", d)
 	}
 }
 
